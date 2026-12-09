@@ -198,6 +198,29 @@ rsutil viz dos ./calc --fermi 0.7 --output dos.png
 # Select species, change layout, or disable filling
 rsutil viz dos ./calc --species Ni-S Ni-S-1 --layout stack --no-fill
 
+# Plot site-resolved exchange, DMI and damping from LS/Atom_*
+rsutil viz exchange ./calc/LS --view both
+rsutil viz exchange ./calc/LS --atom Atom_1 --alpha-component transverse
+
+# Real-space 2D maps of Jij, D^z and |D/J| around each origin atom
+rsutil viz exchange-map ./calc/LS --plane xy --max-layers 3
+
+# Compare variants of one calculation (cumulative J0 and alpha)
+rsutil viz exchange-compare ./calc/LS/Atom_1 ./calc/LS_lp/Atom_1 --labels default lp
+
+# Static 3D schematics: structure, and structure with exchange paths
+rsutil viz schematic ./calc --exchange ./calc/LS --shells 3 --moments
+
+# SCF convergence of one run, several runs, or a whole campaign
+rsutil viz scf ./calc
+rsutil viz scf --campaign campaign_root/
+
+# Campaign monitoring
+rsutil viz campaign status campaign_root/ --stage campaign_root/exchange
+rsutil viz campaign overview campaign_root/
+rsutil viz campaign runtime campaign_root/
+rsutil viz campaign exchange campaign_root/exchange
+
 # Interactive structure viewers
 rsutil viz lattice ./calc
 rsutil viz clust ./calc
@@ -215,6 +238,48 @@ The plotter reads ``&energy fermi`` from ``input.nml`` in the calculation
 folder by default; ``--fermi`` overrides it.
 In interactive overlay plots, click a legend entry to hide or show that
 species' curves.
+
+``rsutil viz exchange`` reads ``jijso.out``, ``dijso.out`` and
+``alldampings.out`` from ``Atom_<N>`` folders or directly from a single output
+folder. Variant folders such as ``Atom_1_lp`` are ignored; plot them with
+``exchange-compare``. Element labels come from ``input.nml`` and
+``lattice.nml``. Total exchange figures keep ``J^Fe-Fe``, ``J^Fe-Ni`` and
+``J^Ni-Ni`` as separate series. In the cumulative total, a mixed-species bond
+is counted once, from the origin whose element sorts first alphabetically
+(Fe for Fe-Ni); ``--projection atom`` or ``--atom Atom_1`` keeps origin sites
+distinct. Zero-distance onsite exchange is omitted. The pair damping plot
+shows intersite terms and quotes the onsite value; the cumulative damping
+includes it unless ``--exclude-onsite`` is given. ``Dij_pairs.png`` shows
+``|D_ij|`` (or one component with ``--dmi-component``). ``--observables``
+selects among ``jij``, ``dmi`` and ``alpha``. To generate onsite exchange
+pairs during ``rsutil -J`` setup, pass ``--include-onsite``.
+
+Cumulative curves group radii within ``--shell-tolerance`` (default
+``1e-3 alat``), sum each shell, then accumulate in increasing distance. When
+an rsutil exchange manifest records symmetry reduction, sums use its exact
+pair-orbit multiplicities; older reduced manifests rebuild the operations
+from their recorded inputs and magnetic context. Without a manifest every
+printed row is counted once and a warning is printed, because the sums are
+then only correct for complete pair lists.
+
+``rsutil viz exchange-map`` draws each neighbor at its in-plane displacement
+from the origin (×). Fill color is the coupling on a diverging scale (J, D)
+or a log scale centered at 1 (|D/J|; open markers mean D = 0). Marker shape
+and size encode the out-of-plane layer, so stacked neighbors appear as nested
+rings. The printed pairs are completed to full shells with the origin site's
+point-group operations that map the magnetization axis (``--magnetic-axis``,
+default from the manifest or z) onto ±itself; J is invariant and D transforms
+as an axial vector. Use ``--no-unfold`` to draw printed pairs only.
+
+``rsutil viz schematic`` writes ``structure.png`` and, when exchange output
+is found, ``structure_exchange.png`` with the first ``--shells`` shells per
+origin (bond width ∝ |J|, legend with r and J). A bond already drawn from the
+other end is not repeated. ``--origin-species``, ``--repeat``, ``--view``,
+``--dmi`` and ``--bond-color value`` adjust the drawing.
+
+``rsutil viz campaign exchange`` ranks materials by the multi-sublattice
+mean-field estimate T_c = 2/3 λ_max(J0) / k_B, using the convention
+H = −Σ_{i≠j} J_ij e_i·e_j with J in mRy.
 
 ### Exchange mapping workflow (`--exchange`)
 

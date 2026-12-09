@@ -1826,6 +1826,29 @@ def run_viz_dos(args):
         return 1
 
 
+def _run_viz_plot(module, function, args):
+    """Run one Matplotlib plotting command with consistent error reporting."""
+    import importlib
+
+    try:
+        plot = getattr(importlib.import_module(f".viz.{module}", __package__), function)
+        return plot(args)
+    except ImportError as exc:
+        print(
+            f"ERROR: plotting requires Matplotlib ({exc}); install with `pip install 'rsutil[bands]'`",
+            file=sys.stderr,
+        )
+        return 1
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+def run_viz_exchange(args):
+    """Plot pair exchange, DMI and damping output tables."""
+    return _run_viz_plot("plot_exchange", "plot_exchange", args)
+
+
 def run_viz_structure(args):
     """Launch the legacy PyVista-based lattice or cluster viewer."""
     try:
@@ -1843,7 +1866,7 @@ def run_viz_structure(args):
 def create_viz_parser(subparsers):
     """Create commands for plotting existing calculation output and structures."""
     parser = subparsers.add_parser(
-        "viz", aliases=["visualize"], help="Plot DOS output or visualize structures"
+        "viz", aliases=["visualize"], help="Plot calculation output or visualize structures"
     )
     commands = parser.add_subparsers(dest="viz_command", required=True)
 
@@ -1852,6 +1875,37 @@ def create_viz_parser(subparsers):
     dos = commands.add_parser("dos", help="Plot DOS files from a calculation directory")
     add_plot_dos_arguments(dos)
     dos.set_defaults(func=run_viz_dos)
+
+    from .viz.plot_exchange import add_plot_exchange_arguments
+    from .viz.plot_exchange_map import add_plot_exchange_map_arguments
+    from .viz.plot_exchange_compare import add_plot_exchange_compare_arguments
+    from .viz.plot_schematic import add_plot_schematic_arguments
+    from .viz.plot_scf import add_plot_scf_arguments
+    from .viz.plot_campaign import add_plot_campaign_arguments
+
+    exchange = commands.add_parser(
+        "exchange", help="Plot Jij, DMI and pair damping against distance"
+    )
+    add_plot_exchange_arguments(exchange)
+    exchange.set_defaults(func=run_viz_exchange)
+
+    for name, add_arguments, module, function, help_text in (
+        ("exchange-map", add_plot_exchange_map_arguments, "plot_exchange_map", "plot_exchange_map",
+         "Real-space 2D maps of Jij, Dij and |D/J| around each origin atom"),
+        ("exchange-compare", add_plot_exchange_compare_arguments, "plot_exchange_compare",
+         "plot_exchange_compare", "Overlay cumulative J0 and alpha of several exchange calculations"),
+        ("schematic", add_plot_schematic_arguments, "plot_schematic", "plot_schematic",
+         "Static 3D lattice schematic, with and without exchange paths"),
+        ("scf", add_plot_scf_arguments, "plot_scf", "plot_scf",
+         "SCF convergence traces of one run, several runs or a whole campaign"),
+        ("campaign", add_plot_campaign_arguments, "plot_campaign", "plot_campaign",
+         "Campaign monitoring plots: status, overview, runtime, exchange"),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        add_arguments(command)
+        command.set_defaults(
+            func=lambda args, module=module, function=function: _run_viz_plot(module, function, args)
+        )
 
     for kind, help_text in (
         ("lattice", "Visualize lattice input"),
@@ -2965,6 +3019,12 @@ Examples:
         help="Find only unique neighbors per shell (one representative per unique species-vector combination)",
     )
     parser.add_argument(
+        "--include-onsite",
+        action="store_true",
+        default=False,
+        help="Include each recursion site's zero-displacement onsite pair in generated exchange jobs",
+    )
+    parser.add_argument(
         "--shell-width",
         type=float,
         default=0.1,
@@ -3258,6 +3318,7 @@ Examples:
                     None if args.magnetic_axis is None else tuple(args.magnetic_axis)
                 ),
                 full_pairs=args.full_pairs,
+                include_onsite=args.include_onsite,
                 max_pairs_per_job=args.max_pairs_per_job,
                 rij_out=args.rij_out,
                 rij_fmt=args.rij_format,
