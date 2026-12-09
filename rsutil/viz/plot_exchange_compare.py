@@ -29,13 +29,17 @@ _LINESTYLES = ("-", "--", ":", "-.")
 def add_plot_exchange_compare_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("folders", nargs="+", help="result folders (an Atom_N folder or a folder of Atom_N)")
     parser.add_argument("--labels", nargs="+", default=None, help="legend label per folder (default: folder names)")
-    parser.add_argument("--alpha-component", choices=tuple(DAMPING_COMPONENTS), default="transverse")
-    parser.add_argument("--shell-tolerance", type=float, default=1e-3)
+    parser.add_argument("--alpha-component", choices=tuple(DAMPING_COMPONENTS), default="transverse",
+                        help="alldampings.out component to plot (default: transverse)")
+    parser.add_argument("--shell-tolerance", type=float, default=1e-3,
+                        help="distance tolerance for grouping cumulative shells (default: 1e-3 alat)")
     parser.add_argument("--output", default="exchange_compare.png", help="output image (default: exchange_compare.png)")
     parser.add_argument("--dpi", type=int, default=300)
 
 
 def plot_exchange_compare(args: argparse.Namespace) -> int:
+    """Overlay cumulative J0(r) and alpha_i(r) of ``args.folders`` (``rsutil viz exchange-compare``)."""
+
     folders = [Path(folder).expanduser().resolve() for folder in args.folders]
     labels = args.labels or [folder.name for folder in folders]
     if len(labels) != len(folders):

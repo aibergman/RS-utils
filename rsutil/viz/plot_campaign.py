@@ -102,6 +102,8 @@ def add_plot_campaign_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def plot_campaign(args: argparse.Namespace) -> int:
+    """Dispatch ``rsutil viz campaign status|overview|runtime|exchange``."""
+
     view = args.campaign_view
     if view == "status":
         from rsutil.campaign.exchange_stage import ExchangeStageError

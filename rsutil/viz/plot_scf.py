@@ -152,6 +152,8 @@ def _run_label(path: Path) -> str:
 
 
 def plot_scf(args: argparse.Namespace) -> int:
+    """Plot SCF convergence of one run, several runs or a campaign (``rsutil viz scf``)."""
+
     runs: list[tuple[str, Path]] = []
     default_dir: Path | None = None
     if args.campaign:

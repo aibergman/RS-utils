@@ -134,6 +134,26 @@ results per entry and continues with other entries.  Full SCF and exchange
 models are preserved as JSON sidecars; CSV and JSONL are optional scalar
 summaries.
 
+Monitoring plots
+----------------
+
+The same evidence can be plotted with ``rsutil viz campaign`` (see the
+*Visualization* section of :doc:`cli_section`). The plots read only the files
+that ``status`` and ``collect`` read, and they change nothing:
+
+.. code-block:: bash
+
+    rsutil viz campaign status campaign_root/ --stage campaign_root/exchange
+    rsutil viz campaign overview campaign_root/     # after rsutil campaign collect
+    rsutil viz campaign runtime campaign_root/
+    rsutil viz campaign exchange campaign_root/exchange
+    rsutil viz scf --campaign campaign_root/
+
+``status`` shows the summary status of every entry in array order,
+``overview`` flags outlying Fermi energies, moments and SCF behaviour,
+``runtime`` compares wall times with the requested Slurm limits, and
+``exchange`` ranks materials by mean-field T_c and site damping.
+
 Command-line entry points
 -------------------------
 

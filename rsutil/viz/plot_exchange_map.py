@@ -1,4 +1,4 @@
-"""Real-space 2D maps of Jij, Dij and |D/J| around each origin atom.
+"""Real-space 2D maps of Jij, Dij and ``|D/J|`` around each origin atom.
 
 Each neighbor is drawn at its in-plane displacement from the origin (the
 origin is the × at the center).  Fill color is the coupling value, marker
@@ -249,6 +249,14 @@ def plot_map(rows: list[PairRow], *, inputs: RunInputs, title: str, destination:
              rmax: float | None = None, max_layers: int = 3, layer_mode: str = "abs",
              units: str = "angstrom", vmax: float | None = None, cmap: str = DIVERGING_CMAP,
              draw_cell: bool = True, dpi: int = 300) -> Path:
+    """Draw the J / D / ``|D/J|`` map panels for the pair rows of one origin.
+
+    ``rows`` are :class:`~rsutil.viz.exchange_tables.PairRow` objects of a
+    single origin, normally already completed with :func:`unfold`.
+    ``inputs`` supplies the lattice for cell outlines, layer labels and Å
+    units.  Returns the written image path.
+    """
+
     plt = require_matplotlib()
     from matplotlib.colors import LogNorm, Normalize
     from matplotlib.lines import Line2D
@@ -373,6 +381,8 @@ def _safe(text: str) -> str:
 
 
 def plot_exchange_map(args: argparse.Namespace) -> int:
+    """Write one ``exchange_map_<origin>.png`` per origin (``rsutil viz exchange-map``)."""
+
     folder = Path(args.folder).expanduser().resolve()
     if not folder.is_dir():
         raise ValueError(f"result folder not found: {folder}")

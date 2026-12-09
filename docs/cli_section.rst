@@ -520,13 +520,33 @@ These keys are only written to output if present in the input.
 Visualization
 --------------
 
-The ``viz`` command group provides DOS plotting and structure visualization.
+The ``viz`` command group plots existing RS-LMTO output and visualizes
+structures. It never runs a calculation.
 
 **Commands:**
 
 - ``rsutil viz dos [FOLDER]``: Plot existing RS-LMTO DOS output files.
+- ``rsutil viz exchange [FOLDER]``: Jij, DMI and pair damping against pair distance.
+- ``rsutil viz exchange-map [FOLDER]``: Real-space 2D maps of Jij, Dij and ``|D/J|``.
+- ``rsutil viz exchange-compare FOLDER [FOLDER ...]``: Overlay cumulative J0 and
+  alpha of several exchange calculations.
+- ``rsutil viz schematic [FOLDER]``: Static 3D structure figures, with and without
+  exchange paths.
+- ``rsutil viz scf [FOLDER ...]``: SCF convergence traces.
+- ``rsutil viz campaign {status,overview,runtime,exchange}``: High-throughput
+  campaign monitoring.
 - ``rsutil viz lattice [FOLDER]``: Open the interactive lattice viewer.
 - ``rsutil viz clust [FOLDER]``: Open the interactive cluster viewer.
+
+All plotting commands write PNG files and need Matplotlib
+(``pip install 'rslmto-utils[bands]'``); the interactive viewers need the
+``visualization`` extra. Every plotting command accepts ``--dpi``. Commands
+that write several files take ``--output-prefix PREFIX``: a relative prefix is
+placed in the result folder, an absolute one is used as given, and the
+filenames become ``PREFIX_<name>.png``.
+
+DOS plotting
+~~~~~~~~~~~~
 
 DOS plotting defaults to a filled overlay plot. Use ``--layout stack`` for one
 panel per DOS file, or ``--no-fill`` to turn off curve filling. The energy
@@ -543,7 +563,202 @@ file's curves. This interaction is unavailable in saved images.
     rsutil viz dos ./calc --fermi 0.7 --species Ni-S Ni-S-1 --output dos.png
     rsutil viz dos ./calc --layout stack --no-fill --xlim -0.5 0.2
 
-**Structure visualization:**
+Exchange, DMI and damping against distance
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``rsutil viz exchange [FOLDER]`` reads ``jijso.out``, ``dijso.out`` and
+``alldampings.out`` from the ``Atom_<N>`` folders of ``FOLDER`` (or from
+``FOLDER`` itself when it holds the tables). Only folders named ``Atom_`` plus
+a number are origins; variant folders such as ``Atom_1_lp`` are ignored (use
+``exchange-compare`` for them). Element labels come from ``input.nml`` and
+``lattice.nml`` in the folder or a parent.
+
+- ``--observables {jij,dmi,alpha} ...``: tables to plot when present (default: all).
+- ``--view {pairs,cumulative,both}``: every pair, cumulative shell sums, or both
+  (default: both).
+- ``--projection {total,atom}``: group series by pair species (``J^Fe-Ni``) or keep
+  each origin site distinct. ``--atom Atom_1`` selects one origin and implies
+  ``atom``.
+- ``--alpha-component``: ``xx`` ... ``zz`` or ``transverse`` (default) column of
+  ``alldampings.out``.
+- ``--dmi-component {norm,x,y,z}``: ``|D_ij|`` (default) or one component.
+- ``--exclude-onsite``: leave the onsite damping out of the cumulative alpha.
+- ``--shell-tolerance``: radii closer than this (default ``1e-3`` alat) form one
+  shell in the cumulative sums.
+
+Outputs: ``Jij_pairs.png``, ``Jij_cumulative.png``, ``Dij_pairs.png``,
+``alpha_pairs.png`` and ``alpha_cumulative.png``, each written only when its
+table exists.
+
+Conventions:
+
+- Zero-distance exchange terms are omitted. The pair damping plot shows
+  intersite terms and quotes the onsite value in a note; the cumulative damping
+  includes it at r = 0.
+- In the total cumulative J, a mixed-species bond is counted once, from the
+  origin whose element sorts first alphabetically (Fe for Fe-Ni). Use
+  ``--projection atom`` to see both sides.
+- When the ``rsutil_exchange_manifest.json`` of an origin records symmetry
+  reduction, each printed pair is weighted by its exact orbit multiplicity
+  (centre multiplicity for per-site sums). Without a manifest every printed row
+  counts once and a warning is printed: cumulative sums are then only correct
+  for complete, unreduced pair lists.
+- A manifest that does not match the output (for example generated for another
+  lattice) is an error naming the file, row and distance range.
+- Very small values (damping, DMI) are scaled and the power of ten is shown in
+  the axis label.
+
+.. code-block:: bash
+
+    rsutil viz exchange ./calc/LS
+    rsutil viz exchange ./calc/LS --atom Atom_1 --alpha-component xx
+    rsutil viz exchange ./calc/LS --observables dmi --dmi-component z --view pairs
+
+Real-space exchange maps
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``rsutil viz exchange-map [FOLDER]`` draws each neighbour at its in-plane
+displacement from the origin atom (marked ×), one figure per origin, with up to
+three panels: ``J_ij``, ``D_ij`` and ``|D_ij/J_ij|``. Fill colour is the value on
+a diverging scale (J, D) or a logarithmic scale centred at 1 (ratio; open
+markers mean D = 0). Marker shape and size encode the out-of-plane layer, so
+neighbours stacked above each other appear as nested markers. Axes are in Å
+when ``alat`` is known, and unit-cell outlines are drawn when two lattice
+vectors lie in the plane.
+
+RS-LMTO prints one representative pair per symmetry orbit, so the map completes
+each shell with the origin site's point-group operations that map the
+magnetization axis onto itself or its reverse (J and D are time-even, so both
+apply). J is invariant; D transforms as an axial vector,
+``D' = det(R) R D``. Printed pairs always take precedence over generated images.
+
+- ``--atom Atom_1``: map one origin only.
+- ``--plane {xy,xz,yz}``: projection plane (default ``xy``).
+- ``--panels {J,D,ratio} ...``: panels to draw (default: all available).
+- ``--dmi-component {x,y,z,norm}``: D component for the D and ratio panels
+  (default: the plane normal).
+- ``--rmax``: half-width of the window in ``--units`` (default: 3 × nearest
+  neighbour distance).
+- ``--max-layers``: out-of-plane layers to draw (default 3);
+  ``--layers signed`` keeps +h and −h apart instead of grouping by ``|h|``.
+- ``--units {angstrom,alat}``, ``--vmax`` (symmetric colour limit in mRy),
+  ``--cmap`` (default ``PiYG``), ``--no-cell``.
+- ``--no-unfold``: draw only the printed pairs.
+- ``--magnetic-axis X Y Z``: axis used for the symmetry completion (default: the
+  manifest value, else z).
+
+Output: ``exchange_map_<origin>.png``.
+
+.. code-block:: bash
+
+    rsutil viz exchange-map ./calc/LS
+    rsutil viz exchange-map ./calc/LS --atom Atom_2 --plane xz --max-layers 2 --rmax 6
+
+Comparing exchange calculations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``rsutil viz exchange-compare FOLDER [FOLDER ...]`` overlays the cumulative site
+exchange J0(r) and, when damping tables exist, the cumulative alpha_i(r) of up
+to eight calculations, for example variants of one origin or convergence
+parameters. Each folder may be a single ``Atom_<N>`` (or variant) folder or a
+folder of ``Atom_<N>``. The legend lists the final J0 and alpha of each series.
+
+- ``--labels``: one legend label per folder (default: folder names).
+- ``--alpha-component``, ``--shell-tolerance``: as for ``viz exchange``.
+- ``--output``: image path (default ``exchange_compare.png``, in the folder when
+  one is given, otherwise the current directory).
+
+.. code-block:: bash
+
+    rsutil viz exchange-compare LS/Atom_1 LS/Atom_1_lp LS/Atom_1_oneshot \
+        --labels default lp oneshot --output compare.png
+
+Static structure schematics
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``rsutil viz schematic [FOLDER]`` draws the lattice of ``FOLDER``
+(``lattice.nml`` and ``input.nml``) with Matplotlib, for papers and reports.
+It writes ``structure.png`` (unit cell, atoms in CPK colours, optional moment
+arrows) and, when exchange output is found, ``structure_exchange.png`` with the
+leading exchange paths from each computed origin atom. Bond width scales with
+``|J|``; the legend gives each shell's species pair, distance (alat) and J. Origins
+are processed strongest first, and a bond already drawn from the other end is
+not repeated; shells are numbered per origin.
+
+- ``--exchange DIR``: exchange result folder (default: ``FOLDER`` or ``FOLDER/LS``).
+- ``--shells N``: shells per origin (default 3).
+- ``--origin-species EL ...``: draw paths only from origins of these elements.
+- ``--bond-color {shell,value}``: colour by shell, or by J on a diverging scale.
+- ``--dmi``: add DMI vectors at the bond midpoints.
+- ``--moments``: draw spin moments from ``report.out`` in ``structure.png``.
+- ``--repeat NA NB NC``: unit cells to draw (default 1 1 1).
+- ``--view ELEV AZIM``: camera angles in degrees (default 18 −58).
+- ``--no-structure``: write only the exchange figure.
+
+.. code-block:: bash
+
+    rsutil viz schematic ./calc --moments
+    rsutil viz schematic ./calc --exchange ./calc/LS --origin-species Fe --shells 4 --dmi
+
+SCF convergence
+~~~~~~~~~~~~~~~
+
+``rsutil viz scf [FOLDER ...]`` reads ``out.scf`` (or ``out.cold``) and plots
+the charge difference per iteration. For one run it adds panels with the spin
+moment of each atom and the Fermi energy, sharing the iteration axis. For
+several runs, or ``--campaign INDEX`` (``campaign_index.json`` or its folder),
+all traces are overlaid on one logarithmic panel; converged runs are grey and
+runs that did not converge are highlighted and named.
+
+- ``--tolerance``: draw a reference line at this convergence threshold.
+- ``--output``: image path (default ``scf_convergence.png`` in the first folder
+  or the campaign root).
+
+.. code-block:: bash
+
+    rsutil viz scf ./calc --tolerance 1e-8
+    rsutil viz scf --campaign campaign_root/
+
+Campaign monitoring
+~~~~~~~~~~~~~~~~~~~
+
+``rsutil viz campaign VIEW`` turns the filesystem evidence of a campaign
+(see :doc:`campaign_submodule`) into one figure per view. Each view takes
+``--output`` (default ``campaign_<view>.png`` beside the index or stage) and
+``--dpi``.
+
+- ``status INDEX [--stage STAGE]``: entries per status as labelled bars, and a
+  grid of all entries in array order coloured by status, so failed array tasks
+  are easy to locate. ``--stage`` adds the same for an exchange stage. Status
+  colours: completed and valid (green), running or unknown (yellow), not
+  converged or invalid output (orange), failed (red), generated but not run
+  (grey).
+- ``overview INDEX [--results FILE]``: one strip plot per metric across all
+  entries (Fermi energy, spin and orbital moment, SCF iterations, final charge
+  difference) with robust outliers (modified z-score above 3.5) highlighted and
+  named. Reads ``campaign_results.json``; run ``rsutil campaign collect`` first.
+- ``runtime INDEX``: the cumulative distribution of wall time with the
+  requested Slurm time limits marked, and wall time against system size with
+  failed runs named. Wall times come from ``rsutil_execution.json``.
+- ``exchange STAGE``: materials ranked by the mean-field Curie temperature, and
+  the site-averaged damping when ``alldampings.out`` exists. Incomplete parents
+  are skipped and reported.
+
+The mean-field estimate treats each RS type as a sublattice:
+``M_ab = Σ_j∈b J_aj`` (centre-weighted, averaged over the origins of type a)
+and ``T_c = 2/3 λ_max(M) / k_B`` for ``H = −Σ_{i≠j} J_ij e_i·e_j`` with J in mRy
+(1 mRy/k_B = 157.89 K). Without exchange manifests the sums inherit the
+caveat above.
+
+.. code-block:: bash
+
+    rsutil viz campaign status campaign_root/ --stage campaign_root/exchange
+    rsutil viz campaign overview campaign_root/
+    rsutil viz campaign runtime campaign_root/
+    rsutil viz campaign exchange campaign_root/exchange
+
+Structure viewers
+~~~~~~~~~~~~~~~~~
 
 The older flags remain supported for compatibility. Both structure viewers
 require the ``visualization`` extra; DOS plotting requires the ``bands`` extra.
@@ -595,6 +810,8 @@ The ``--exchange`` flag creates exchange interaction input files (J_ij) for spin
 - ``--shell-width``: Retained for compatibility; it does not define pair equivalence (default: 0.1).
 - ``--soc``: Use conservative symmetry for the legacy collinear +z magnetic reference.
 - ``--full-pairs``: Disable symmetry reduction and generate the complete pair set.
+- ``--include-onsite``: Also generate each recursion site's zero-displacement (onsite) pair.
+  Its geometry and symmetry multiplicities are recorded in the exchange manifest.
 - ``--max-pairs-per-job N`` (alias ``--max-pairs``): Split the exchange pairs of each atom into
   jobs of at most ``N`` pairs, written as ``Atom_1a``, ``Atom_1b``, ... instead of one ``Atom_1``.
   Use this to keep a single RS-LMTO-ASA run within memory limits. ``0`` (default) keeps all pairs

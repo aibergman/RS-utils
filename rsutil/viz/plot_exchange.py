@@ -100,6 +100,8 @@ def exchange_groups(rows: list[PairRow], projection: str) -> tuple[dict[str, Poi
 
 
 def dmi_groups(rows: list[PairRow], projection: str, component: str) -> dict[str, Points]:
+    """Pair series of ``|D|`` (``component="norm"``) or one D component."""
+
     pairs: dict[str, Points] = {}
     axis = {"x": 0, "y": 1, "z": 2}.get(component)
     for row in rows:
@@ -221,6 +223,13 @@ def _manifest_note(rows: list[PairRow]) -> None:
 
 
 def plot_exchange(args: argparse.Namespace) -> int:
+    """Write Jij, Dij and alpha figures for ``args.folder`` (``rsutil viz exchange``).
+
+    Outputs ``Jij_pairs.png``, ``Jij_cumulative.png``, ``Dij_pairs.png``,
+    ``alpha_pairs.png`` and ``alpha_cumulative.png`` (each only when its
+    table exists), optionally prefixed by ``args.output_prefix``.
+    """
+
     folder = Path(args.folder).expanduser().resolve()
     if not folder.is_dir():
         raise ValueError(f"result folder not found: {folder}")

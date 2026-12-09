@@ -21,7 +21,7 @@ Key Features
 - CPK color schemes for element visualization
 - Total and species/site projected DOS plots with spin and layout options
 - Pairwise and cumulative Jij, DMI and alpha plots against pair distance
-- Real-space 2D maps of Jij, Dij and |D/J| with symmetry-completed shells
+- Real-space 2D maps of Jij, Dij and ``|D/J|`` with symmetry-completed shells
 - Static 3D structure schematics with and without exchange paths
 - SCF convergence traces and campaign status, overview, runtime and T_c plots
 
@@ -101,11 +101,12 @@ the interactive structure viewer uses ``pip install 'rsutil[visualization]'``.
 
 Exchange plotting reads ``jijso.out``, ``dijso.out`` and
 ``alldampings.out`` from ``Atom_<N>`` folders (variant folders such as
-``Atom_1_lp`` are ignored) or directly from a single output folder; see the
-README section *Visualization* for the full option description. All exchange
-plots share one loader, ``rsutil.viz.exchange_tables``, which resolves
-species, onsite terms and symmetry multiplicities from the exchange manifest.
-Without a manifest each printed row counts once and a warning is printed.
+``Atom_1_lp`` are ignored) or directly from a single output folder. The
+options, output files and conventions of every plotting command are described
+in the *Visualization* section of :doc:`cli_section`. All exchange plots share
+one loader, :mod:`rsutil.viz.exchange_tables`, which resolves species, onsite
+terms and symmetry multiplicities from the exchange manifest. Without a
+manifest each printed row counts once and a warning is printed.
 
 ``viz exchange-map`` completes printed pairs to full shells with the origin
 site's point group restricted to operations mapping the magnetization axis to
@@ -113,7 +114,21 @@ site's point group restricted to operations mapping the magnetization axis to
 the multi-sublattice mean-field T_c = 2/3 λ_max(J0)/k_B for
 H = −Σ_{i≠j} J_ij e_i·e_j.
 
-From Python code:
+From Python code, the plotting data can be used directly, for example to
+compute J0 and the mean-field T_c of a calculation:
+
+.. code-block:: python
+
+    from pathlib import Path
+    from rsutil.viz._common import origin_dirs
+    from rsutil.viz.exchange_tables import load_exchange_pairs, site_sums, mean_field_tc
+
+    rows = load_exchange_pairs(origin_dirs(Path("calc/LS")))
+    print(site_sums(rows, "J"))            # J0 per origin folder, mRy
+    tc, matrix, sublattices = mean_field_tc(rows)
+    print(f"T_c(MFA) = {tc:.0f} K for sublattices {sublattices}")
+
+The interactive viewer:
 
 .. code-block:: python
 
@@ -124,3 +139,53 @@ From Python code:
 
     # Launch visualizer for clust file
     rs_visualizer(data_dir='/path/to/data', clust=True)
+
+
+Plotting API
+~~~~~~~~~~~~
+
+The plotting modules import Matplotlib only when a figure is drawn, so the
+data functions below work without it.
+
+Exchange tables
+^^^^^^^^^^^^^^^
+
+.. automodule:: rsutil.viz.exchange_tables
+   :members: PairRow, load_exchange_pairs, load_damping_pairs, site_sums, mean_field_tc
+
+Exchange, DMI and damping plots
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. automodule:: rsutil.viz.plot_exchange
+   :members: plot_exchange, exchange_groups, dmi_groups, damping_groups, shell_sums
+
+.. automodule:: rsutil.viz.plot_exchange_map
+   :members: plot_exchange_map, plot_map, site_operations, unfold
+
+.. automodule:: rsutil.viz.plot_exchange_compare
+   :members: plot_exchange_compare
+
+Structure schematics
+^^^^^^^^^^^^^^^^^^^^
+
+.. automodule:: rsutil.viz.plot_schematic
+   :members: plot_schematic, cell_atoms
+
+SCF convergence
+^^^^^^^^^^^^^^^
+
+.. automodule:: rsutil.viz.plot_scf
+   :members: plot_scf, ScfTrace, find_scf_log, parse_scf_log, plot_single_trace, plot_trace_overlay
+
+Campaign monitoring
+^^^^^^^^^^^^^^^^^^^
+
+.. automodule:: rsutil.viz.plot_campaign
+   :members: plot_campaign, plot_status, plot_overview, overview_metrics, plot_runtime, runtime_rows,
+             parse_slurm_time, plot_exchange_summary, exchange_rows
+
+Shared helpers
+^^^^^^^^^^^^^^
+
+.. automodule:: rsutil.viz._common
+   :members: origin_dirs, atom_dirs, RunInputs, robust_outliers

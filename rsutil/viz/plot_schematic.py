@@ -261,6 +261,8 @@ def _species_legend(ax, style, species: set[str]) -> list:
 
 
 def plot_schematic(args: argparse.Namespace) -> int:
+    """Write ``structure.png`` and ``structure_exchange.png`` (``rsutil viz schematic``)."""
+
     folder = Path(args.folder).expanduser().resolve()
     inputs = RunInputs.find(folder)
     if inputs.lattice is None or inputs.basis is None:
