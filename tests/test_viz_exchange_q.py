@@ -24,6 +24,7 @@ from rsutil.viz.exchange_tables import (
 from rsutil.viz.plot_exchange_q import (
     add_plot_exchange_q_arguments,
     damping_branches,
+    dmi_branches,
     high_symmetry_path,
     lattice_fourier,
     plot_exchange_q,
@@ -68,6 +69,14 @@ def _damping(shells, onsite=None) -> str:
     return "\n".join(rows) + "\n"
 
 
+def _dij(type_i: int, pairs) -> str:
+    rows = []
+    for type_j, vector, d in pairs:
+        rows.append(f"{type_i} {type_j} {vector[0]:.6f} {vector[1]:.6f} {vector[2]:.6f} "
+                    f"{d[0]:.6f} {d[1]:.6f} {d[2]:.6f} {np.linalg.norm(vector):.6f}")
+    return "\n".join(rows) + "\n"
+
+
 def _single_site(root: Path, shells, damping=None, onsite=None) -> Path:
     _write_namelists(root, [(0, 0, 0)], [1], ["Fe"])
     atom = root / "Atom_1"
@@ -81,7 +90,7 @@ def _single_site(root: Path, shells, damping=None, onsite=None) -> Path:
 def _couplings(root: Path, quantity: str = "J", **kwargs):
     origins = origin_dirs(root)
     inputs = RunInputs.find(origins[0][1])
-    rows = load_exchange_pairs(origins) if quantity == "J" else load_damping_pairs(origins)
+    rows = load_damping_pairs(origins) if quantity == "alpha" else load_exchange_pairs(origins)
     return site_couplings(rows, inputs, quantity, **kwargs), inputs
 
 
@@ -213,3 +222,49 @@ def test_cli_reports_maximum_away_from_gamma(tmp_path, capsys):
     output = capsys.readouterr().out
     assert "maximum 6.000 mRy at R" in output
     assert "T_c" not in output
+
+
+def _neel_film(root: Path, d: float = 0.3) -> Path:
+    # Fe on a square net with Pt above it: Fe has C4v site symmetry, so
+    # Neel-type DMI D_0R = d (z x R) survives.  Only (1,0,0) is printed.
+    basis = [(0, 0, 0), (0, 0, 0.3)]
+    _write_namelists(root, basis, [1, 2], ["Fe", "Pt"])
+    atom = root / "Atom_1"
+    _write_namelists(atom, basis, [1, 2], ["Fe", "Pt"])
+    (atom / "jijso.out").write_text(_jij(1, [(1, AXES[:4], 1.0)]), encoding="utf-8")
+    (atom / "dijso.out").write_text(_dij(1, [(1, np.array([1.0, 0, 0]), (0.0, d, 0.0))]), encoding="utf-8")
+    return root
+
+
+def test_dmi_transform_of_neel_couplings_matches_analytic(tmp_path):
+    root = _neel_film(tmp_path / "film")
+    couplings, _ = _couplings(root, "D")
+    assert couplings.sites == [0] and len(couplings.terms[0]) == 4
+    q = np.array([[0.13, 0.27, 0.0], [0.25, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    phase = 2 * np.pi * q
+    assert dmi_branches(couplings, q, "y")[:, 0] == pytest.approx(0.6 * np.sin(phase[:, 0]), abs=1e-9)
+    assert dmi_branches(couplings, q, "x")[:, 0] == pytest.approx(-0.6 * np.sin(phase[:, 1]), abs=1e-9)
+    assert dmi_branches(couplings, q, "z")[:, 0] == pytest.approx(0.0, abs=1e-12)
+    # D(q) is odd in q
+    assert dmi_branches(couplings, -q, "y")[:, 0] == pytest.approx(-0.6 * np.sin(phase[:, 0]), abs=1e-9)
+
+
+def test_dmi_cancels_with_inversion_symmetry(tmp_path, capsys):
+    root = _single_site(tmp_path / "sc", [(1, AXES, 1.0)])
+    (root / "Atom_1" / "dijso.out").write_text(
+        _dij(1, [(1, np.array([1.0, 0, 0]), (0.0, 0.2, 0.0))]), encoding="utf-8")
+    couplings, _ = _couplings(root, "D")
+    q = np.array([[0.13, 0.27, 0.41]])
+    for component in "xyz":
+        assert dmi_branches(couplings, q, component)[0, 0] == pytest.approx(0.0, abs=1e-12)
+    assert plot_exchange_q(_args(root, "--observables", "dmi")) == 0
+    assert "D(q) negligible on this path" in capsys.readouterr().out
+
+
+def test_cli_writes_dmi_columns(tmp_path, capsys):
+    root = _neel_film(tmp_path / "film")
+    assert plot_exchange_q(_args(root, "--observables", "jij", "dmi", "--dmi-component", "x", "y",
+                                 "--save-data")) == 0
+    assert "largest |D^" in capsys.readouterr().out
+    header = (root / "exchange_q.dat").read_text().splitlines()[0].split()
+    assert header[-2:] == ["Dx(mRy)_1", "Dy(mRy)_1"]

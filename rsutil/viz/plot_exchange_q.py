@@ -1,4 +1,4 @@
-"""Lattice Fourier transforms J(q) and alpha(q) along a high-symmetry path.
+"""Lattice Fourier transforms J(q), D(q) and alpha(q) along a high-symmetry path.
 
 For sublattices (basis sites) s and t of the cell in ``lattice.nml``
 
@@ -9,8 +9,16 @@ alpha(q = 0) is the total site damping).  The plotted branches are the
 eigenvalues of the sublattice matrix; for one site per cell this is J(q)
 itself.  J_st(q) is Hermitian.  alldampings.out normalizes alpha_ij by the
 origin moment, so alpha_st(q) is Hermitian only after multiplying by m_s; its
-eigenvalues are still real and are taken from the raw matrix.  This is the lattice transform only, not a magnon spectrum:
-no moment lengths or spin-wave normalization enter.
+eigenvalues are still real and are taken from the raw matrix.
+
+The DMI vectors are antisymmetric, D_ji = -D_ij, so each component of
+D_st(q) is anti-Hermitian and -i D^a_st(q) is Hermitian; its eigenvalues are
+plotted.  For one site per cell this is D^a(q) = sum_R D^a_R sin(q . R): real,
+odd in q and zero at Gamma.  With inversion symmetry the pair vectors cancel
+and D(q) vanishes.
+
+These are lattice transforms only, not a magnon spectrum: no moment lengths
+or spin-wave normalization enter.
 
 Printed pairs are completed to full shells with the origin site's point group
 (as in ``viz exchange-map``), and equivalent sites without their own
@@ -55,8 +63,10 @@ from .exchange_tables import (
 )
 
 MRY_TO_MEV = 13.605693122994
-OBSERVABLES = ("jij", "alpha")
+OBSERVABLES = ("jij", "dmi", "alpha")
+DMI_COMPONENTS = ("x", "y", "z")
 PEAK_TOLERANCE = 0.02  # of max |J(q)| on the path
+NEGLIGIBLE_DMI = 1e-4  # of the largest |J_ij|
 _FRAC_TOL = 1e-3
 _TENSOR_INDEX = {name: divmod(column - 2, 3) for name, column in DAMPING_COMPONENTS.items()
                  if name != "transverse"}
@@ -66,7 +76,9 @@ def add_plot_exchange_q_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("folder", nargs="?", default=".",
                         help="result folder with Atom_<N> origins and lattice.nml/input.nml (default: .)")
     parser.add_argument("--observables", nargs="+", choices=OBSERVABLES, default=list(OBSERVABLES),
-                        help="transforms to plot when their tables exist (default: jij alpha)")
+                        help="transforms to plot when their tables exist (default: jij dmi alpha)")
+    parser.add_argument("--dmi-component", nargs="+", choices=DMI_COMPONENTS, default=list(DMI_COMPONENTS),
+                        help="DMI components to plot (default: x y z)")
     parser.add_argument("--alpha-component", choices=tuple(DAMPING_COMPONENTS), default="transverse",
                         help="alldampings.out component to transform (default: transverse)")
     parser.add_argument("--path", nargs="+", default=None, metavar="POINT",
@@ -75,7 +87,7 @@ def add_plot_exchange_q_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--npoints", type=int, default=300,
                         help="q points along the whole path (default: 300)")
     parser.add_argument("--energy-unit", choices=("mRy", "meV"), default="mRy",
-                        help="unit of J(q) (default: mRy)")
+                        help="unit of J(q) and D(q) (default: mRy)")
     parser.add_argument("--no-unfold", action="store_true",
                         help="transform only the printed pairs instead of completing each shell by site symmetry")
     parser.add_argument("--magnetic-axis", nargs=3, type=float, default=None, metavar=("X", "Y", "Z"),
@@ -95,7 +107,8 @@ class SiteCouplings:
     """Complete coupling stars of the sublattices of one cell.
 
     ``terms[s]`` lists ``(t, displacement, value)`` with the Cartesian
-    displacement ``r_j - r_s`` in alat; ``value`` is a float or a 3x3 tensor.
+    displacement ``r_j - r_s`` in alat; ``value`` is a float, a DMI vector or
+    a 3x3 damping tensor.
     """
 
     sites: list[int]
@@ -129,6 +142,8 @@ def _site_type(inputs: RunInputs, site: int) -> int:
 
 
 def _transform(value, rotation: np.ndarray):
+    if isinstance(value, np.ndarray) and value.ndim == 1:
+        return np.linalg.det(rotation) * rotation @ value  # axial vector (DMI)
     if isinstance(value, np.ndarray):
         return rotation @ value @ rotation.T  # det(R)^2 = 1 for axial indices
     return value
@@ -137,6 +152,8 @@ def _transform(value, rotation: np.ndarray):
 def _row_value(row: PairRow, quantity: str, component: str | None):
     if quantity == "J":
         return row.J
+    if quantity == "D":
+        return None if row.D is None else np.asarray(row.D, dtype=float)
     if component and component != "transverse":
         tensor = row.extra.get("tensor")
         return None if tensor is None else np.asarray(tensor, dtype=float)
@@ -240,7 +257,8 @@ def site_couplings(rows: list[PairRow], inputs: RunInputs, quantity: str, *,
                    magnetic_axis=None, origin_sites: dict[str, int] | None = None) -> SiteCouplings:
     """Build complete per-sublattice coupling stars from loaded pair rows.
 
-    ``quantity`` is ``"J"`` (intersite exchange) or ``"alpha"`` (pair damping
+    ``quantity`` is ``"J"`` (intersite exchange), ``"D"`` (DMI vectors,
+    rotated as axial vectors ``det(R) R D``) or ``"alpha"`` (pair damping
     including the onsite term).  ``component`` selects a damping tensor
     component; tensor components are rotated as ``R alpha R^T`` when shells are
     completed.  ``origin_sites`` (origin folder -> basis site, for example
@@ -255,9 +273,9 @@ def site_couplings(rows: list[PairRow], inputs: RunInputs, quantity: str, *,
     for row in rows:
         if _row_value(row, quantity, component) is None:
             continue
-        if quantity == "J" and row.onsite:
+        if quantity != "alpha" and row.onsite:
             continue
-        key = (row.origin, row.type_i if quantity == "J" else 0)
+        key = (row.origin, row.type_i if quantity != "alpha" else 0)
         groups.setdefault(key, []).append(row)
     if not groups:
         raise ValueError(f"no {quantity} rows to transform")
@@ -324,7 +342,7 @@ def site_couplings(rows: list[PairRow], inputs: RunInputs, quantity: str, *,
                          notes=notes)
 
 
-def _raw_matrix(couplings: SiteCouplings, q_fractional: np.ndarray) -> np.ndarray:
+def _raw_matrix(couplings: SiteCouplings, q_fractional: np.ndarray, component: str | None = None) -> np.ndarray:
     q_fractional = np.atleast_2d(np.asarray(q_fractional, dtype=float))
     index = {site: position for position, site in enumerate(couplings.sites)}
     size = len(couplings.sites)
@@ -336,7 +354,7 @@ def _raw_matrix(couplings: SiteCouplings, q_fractional: np.ndarray) -> np.ndarra
             continue
         targets = np.array([item[0] for item in kept])
         steps = np.array([item[1] for item in kept]) @ inverse  # fractional displacements
-        values = np.array([_scalar(item[2], couplings.component) for item in kept])
+        values = np.array([_scalar(item[2], component or couplings.component) for item in kept])
         contribution = values[:, None] * np.exp(2j * np.pi * (steps @ q_fractional.T))  # (terms, nq)
         for target in np.unique(targets):
             matrix[:, index[site], target] += contribution[targets == target].sum(axis=0)
@@ -344,31 +362,44 @@ def _raw_matrix(couplings: SiteCouplings, q_fractional: np.ndarray) -> np.ndarra
 
 
 def _scalar(value, component: str | None) -> float:
+    if isinstance(value, np.ndarray) and value.ndim == 1:
+        return float(value[DMI_COMPONENTS.index(component)])
     if isinstance(value, np.ndarray):
         row, column = _TENSOR_INDEX[component]
         return float(value[row, column])
     return float(value)
 
 
-def lattice_fourier(couplings: SiteCouplings, q_fractional: np.ndarray, *, hermitian: bool = True) -> np.ndarray:
+def lattice_fourier(couplings: SiteCouplings, q_fractional: np.ndarray, *, hermitian: bool = True,
+                    component: str | None = None) -> np.ndarray:
     """Sublattice matrices ``M_st(q)``, shape ``(nq, n, n)``.
 
     ``q_fractional`` is in units of the reciprocal lattice vectors of
     ``couplings.lattice``.  With ``hermitian`` (for J) the Hermitian part is
     returned, which removes small inconsistencies between origins; damping
-    matrices need ``hermitian=False`` (see :func:`damping_branches`).
+    matrices need ``hermitian=False`` (see :func:`damping_branches`).  For DMI
+    couplings ``component`` (``x``, ``y`` or ``z``) is required and the
+    Hermitian matrix ``-i D^a(q)`` is returned (see :func:`dmi_branches`).
     """
 
-    raw = _raw_matrix(couplings, q_fractional)
+    if couplings.quantity == "D":
+        if component not in DMI_COMPONENTS:
+            raise ValueError("DMI transforms need component 'x', 'y' or 'z'")
+        raw = -1j * _raw_matrix(couplings, q_fractional, component)
+    else:
+        raw = _raw_matrix(couplings, q_fractional, component)
     if not hermitian:
         return raw
     return 0.5 * (raw + np.conj(np.swapaxes(raw, 1, 2)))
 
 
-def hermiticity_error(couplings: SiteCouplings, q_fractional: np.ndarray) -> float:
-    """Largest relative anti-Hermitian part of the raw matrices (0 when consistent)."""
+def hermiticity_error(couplings: SiteCouplings, q_fractional: np.ndarray, component: str | None = None) -> float:
+    """Largest relative anti-Hermitian part of the raw matrices (0 when consistent).
 
-    raw = _raw_matrix(couplings, q_fractional)
+    For DMI couplings this measures how far ``D_ji = -D_ij`` is violated.
+    """
+
+    raw = lattice_fourier(couplings, q_fractional, hermitian=False, component=component)
     scale = float(np.max(np.abs(raw))) or 1.0
     return float(np.max(np.abs(raw - np.conj(np.swapaxes(raw, 1, 2))))) / scale
 
@@ -480,9 +511,9 @@ def high_symmetry_path(inputs: RunInputs, points: list[str] | None = None, npoin
 class _Panel:
     name: str
     ylabel: str
-    branches: np.ndarray  # (nq, n)
-    gamma: np.ndarray  # eigenvalues at q = 0
+    series: list[tuple[str, str, np.ndarray]]  # (label, color, branches (nq, n))
     scale: float = 1.0
+    ylim: tuple[float, float] | None = None
     note: str = ""  # Matplotlib mathtext, drawn in the panel
     summary: str = ""  # plain text for the terminal
     peak: tuple[float, float] | None = None
@@ -510,7 +541,7 @@ def _exchange_panel(couplings: SiteCouplings, path: QPath, unit: str) -> _Panel:
     branches = np.linalg.eigvalsh(lattice_fourier(couplings, path.fractional)) * factor
     gamma = np.linalg.eigvalsh(lattice_fourier(couplings, np.zeros((1, 3))))[0] * factor
     top = float(gamma[-1])
-    panel = _Panel("J", rf"$J(\mathbf{{q}})$ ({unit})", branches, gamma)
+    panel = _Panel("J", rf"$J(\mathbf{{q}})$ ({unit})", [("J", categorical(0), branches)])
     peak = int(np.argmax(branches[:, -1]))
     # Truncated real-space sums ripple near Gamma; flag only clear maxima.
     if float(branches[peak, -1]) - top > PEAK_TOLERANCE * max(float(np.max(np.abs(branches))), 1e-9):
@@ -559,8 +590,50 @@ def _damping_panel(couplings: SiteCouplings, path: QPath, component: str) -> _Pa
     summary = f"alpha_{component}(Gamma) = {values}"
     if not couplings.onsite:
         summary += " (no onsite term in alldampings.out: intersite part only)"
-    return _Panel("alpha", rf"${symbol}(\mathbf{{q}})${suffix}", branches, gamma, scale=scale, note=note,
-                  summary=summary)
+    return _Panel("alpha", rf"${symbol}(\mathbf{{q}})${suffix}", [("alpha", categorical(0), branches)],
+                  scale=scale, note=note, summary=summary)
+
+
+def dmi_branches(couplings: SiteCouplings, q_fractional: np.ndarray, component: str) -> np.ndarray:
+    """Eigenvalues of ``-i D^a_st(q)`` for one Cartesian component ``a``.
+
+    The matrix is Hermitian because ``D_ji = -D_ij``; for one site per cell
+    the single branch is ``sum_R D^a_R sin(q . R)``.
+    """
+
+    return np.linalg.eigvalsh(lattice_fourier(couplings, q_fractional, component=component))
+
+
+def _dmi_panel(couplings: SiteCouplings, path: QPath, components: list[str], unit: str,
+               exchange_scale: float | None = None) -> _Panel:
+    factor = MRY_TO_MEV if unit == "meV" else 1.0
+    series = []
+    for index, component in enumerate(DMI_COMPONENTS):
+        if component in components:
+            series.append((component, categorical(index), dmi_branches(couplings, path.fractional, component) * factor))
+    largest = max(float(np.max(np.abs(branches))) for _, _, branches in series)
+    if exchange_scale:
+        # Centrosymmetric crystals print noise-level D_ij; compare with J.
+        threshold = NEGLIGIBLE_DMI * exchange_scale * factor
+    else:
+        threshold = 1e-3 * factor * max(float(np.max(np.abs(np.asarray(value))))
+                                         for star in couplings.terms.values() for _, _, value in star)
+    ylim = None
+    if largest <= threshold:
+        note = rf"$|\mathbf{{D}}(\mathbf{{q}})| \leq$ {largest:.2g} {unit} on the whole path: negligible"
+        summary = f"D(q) negligible on this path (largest {largest:.2g} {unit})"
+        # Do not let autoscaling blow noise up into an apparent signal.
+        half = 100 * threshold if exchange_scale else max(largest, 1e-12) * 10
+        ylim = (-half, half)
+    else:
+        label, _, branches = max(series, key=lambda item: float(np.max(np.abs(item[2]))))
+        index = int(np.unravel_index(np.argmax(np.abs(branches)), branches.shape)[0])
+        where = _peak_label(path, index)
+        note = rf"largest $|D^{label}(\mathbf{{q}})|$ = {largest:.3f} {unit} at {where}"
+        plain = where.replace("$", "").replace("\\Gamma", "Gamma").replace("\\mathrm", "")
+        summary = f"largest |D^{label}(q)| = {largest:.3f} {unit} at {plain}"
+    labelled = [(rf"$D^{label}$", color, branches) for label, color, branches in series]
+    return _Panel("D", rf"$D(\mathbf{{q}})$ ({unit})", labelled, ylim=ylim, note=note, summary=summary)
 
 
 def _draw(panels: list[_Panel], path: QPath, *, title: str, destination: Path, dpi: int) -> Path:
@@ -569,21 +642,28 @@ def _draw(panels: list[_Panel], path: QPath, *, title: str, destination: Path, d
                              layout="constrained", squeeze=False)
     for ax, panel in zip(axes[:, 0], panels):
         style_axes(ax, grid="y")
-        values = panel.branches * panel.scale
         for tick in path.ticks:
             ax.axvline(tick, color=GRID, linewidth=0.8, zorder=0)
-        if values.min() < 0 < values.max():
+        everything = np.concatenate([branches.ravel() for _, _, branches in panel.series]) * panel.scale
+        if everything.min() < 0 < everything.max():
             zero_line(ax)
-        for piece in path.pieces:
-            for branch in range(values.shape[1]):
-                ax.plot(path.x[piece], values[piece, branch], color=categorical(0), linewidth=1.8,
-                        solid_capstyle="round", zorder=3)
+        for label, color, branches in panel.series:
+            values = branches * panel.scale
+            for piece in path.pieces:
+                for branch in range(values.shape[1]):
+                    first = piece is path.pieces[0] and branch == 0
+                    ax.plot(path.x[piece], values[piece, branch], color=color, linewidth=1.8,
+                            solid_capstyle="round", zorder=3, label=label if first else None)
+        if len(panel.series) > 1:
+            ax.legend(loc="upper left", bbox_to_anchor=(1.0, 1.0), frameon=False, handlelength=1.6)
         if panel.peak is not None:
             ax.plot(panel.peak[0], panel.peak[1] * panel.scale, "o", markersize=8, markerfacecolor="white",
                     markeredgecolor=INK, markeredgewidth=1.4, zorder=4)
         ax.set_ylabel(panel.ylabel)
         ax.set_title(panel.note, loc="left", fontsize=8.5, color=INK_SECONDARY)
         ax.margins(y=0.08)
+        if panel.ylim is not None:
+            ax.set_ylim(*panel.ylim)
     bottom = axes[-1, 0]
     bottom.set_xlim(path.x[0], path.x[-1])
     bottom.set_xticks(path.ticks, path.labels)
@@ -609,7 +689,7 @@ def _magnetic_axis(origins: list[tuple[str, Path]], requested):
 
 
 def plot_exchange_q(args: argparse.Namespace) -> int:
-    """Write ``exchange_q.png`` with J(q) and alpha(q) (``rsutil viz exchange-q``)."""
+    """Write ``exchange_q.png`` with J(q), D(q) and alpha(q) (``rsutil viz exchange-q``)."""
 
     folder = Path(args.folder).expanduser().resolve()
     if not folder.is_dir():
@@ -623,12 +703,18 @@ def plot_exchange_q(args: argparse.Namespace) -> int:
 
     panels: list[_Panel] = []
     collected: list[SiteCouplings] = []
-    if "jij" in args.observables:
-        rows = load_exchange_pairs(origins)
-        if any(row.J is not None for row in rows):
-            couplings = site_couplings(rows, inputs, "J", unfold_shells=not args.no_unfold, magnetic_axis=axis)
-            panels.append(_exchange_panel(couplings, path, args.energy_unit))
-            collected.append(couplings)
+    rows = load_exchange_pairs(origins) if {"jij", "dmi"} & set(args.observables) else []
+    if "jij" in args.observables and any(row.J is not None for row in rows):
+        couplings = site_couplings(rows, inputs, "J", unfold_shells=not args.no_unfold, magnetic_axis=axis)
+        panels.append(_exchange_panel(couplings, path, args.energy_unit))
+        collected.append(couplings)
+    if "dmi" in args.observables and any(row.D is not None for row in rows):
+        hints = collected[0].origin_sites if collected else None
+        couplings = site_couplings(rows, inputs, "D", unfold_shells=not args.no_unfold, magnetic_axis=axis,
+                                   origin_sites=hints)
+        exchange_scale = max((abs(row.J) for row in rows if row.J is not None and not row.onsite), default=None)
+        panels.append(_dmi_panel(couplings, path, args.dmi_component, args.energy_unit, exchange_scale))
+        collected.append(couplings)
     if "alpha" in args.observables:
         rows = load_damping_pairs(origins, args.alpha_component)
         if rows:
@@ -639,11 +725,14 @@ def plot_exchange_q(args: argparse.Namespace) -> int:
             panels.append(_damping_panel(couplings, path, args.alpha_component))
             collected.append(couplings)
     if not panels:
-        raise ValueError(f"no jijso.out or alldampings.out rows found in {folder}")
+        raise ValueError(f"no jijso.out, dijso.out or alldampings.out rows found in {folder}")
 
     for couplings in collected:
         for note in dict.fromkeys(couplings.notes):
             warn(note)
+        # Only J is checked: for D the Hermitian part of -i D(q) is the
+        # antisymmetric part D_ij = -D_ji, and centrosymmetric crystals print
+        # noise-level D_ij without that symmetry.
         if couplings.quantity != "J":
             continue
         error = hermiticity_error(couplings, path.fractional[:: max(1, len(path.x) // 40)])
@@ -670,9 +759,10 @@ def _write_data(destination: Path, path: QPath, panels: list[_Panel], unit: str)
     columns = [path.x[:, None], path.fractional]
     header = ["x(1/alat)", "q1", "q2", "q3"]
     for panel in panels:
-        columns.append(panel.branches)
-        name = f"J({unit})" if panel.name == "J" else "alpha"
-        header += [f"{name}_{branch + 1}" for branch in range(panel.branches.shape[1])]
+        for label, _, branches in panel.series:
+            name = {"J": f"J({unit})", "alpha": "alpha"}.get(label, f"D{label.strip('$').replace('D^', '')}({unit})")
+            columns.append(branches)
+            header += [f"{name}_{branch + 1}" for branch in range(branches.shape[1])]
     np.savetxt(destination, np.hstack(columns), fmt="%.8e", header=" ".join(header))
     print(f"saved {destination}")
 

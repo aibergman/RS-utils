@@ -6,7 +6,7 @@
 
 - `rsutil viz exchange` rewritten on a shared table loader, with DMI (`Dij_pairs.png`) and symmetry-weighted cumulative sums from the exchange manifest.
 - `rsutil viz exchange-map`: real-space 2D maps of Jij, Dij and |D/J| with symmetry-completed shells.
-- `rsutil viz exchange-q`: lattice Fourier transforms J(q) and alpha(q) along a high-symmetry path, with the mean-field T_c and a flag when J(q) peaks away from Gamma.
+- `rsutil viz exchange-q`: lattice Fourier transforms J(q), D(q) and alpha(q) along a high-symmetry path, with the mean-field T_c and a flag when J(q) peaks away from Gamma.
 - `rsutil viz exchange-compare`, `rsutil viz schematic`, `rsutil viz scf` and `rsutil viz campaign {status,overview,runtime,exchange}`.
 - `rsutil -J --include-onsite` adds the onsite pair to exchange jobs.
 

@@ -7,8 +7,8 @@ Overview
 --------
 
 The :mod:`rsutil.viz` package plots RS-LMTO data: interactive 3D structures
-(PyVista), DOS, exchange/DMI/damping tables, 2D exchange maps, J(q) and
-alpha(q) in reciprocal space, static 3D schematics, SCF convergence and campaign monitoring figures (Matplotlib).  The
+(PyVista), DOS, exchange/DMI/damping tables, 2D exchange maps, J(q), D(q)
+and alpha(q) in reciprocal space, static 3D schematics, SCF convergence and campaign monitoring figures (Matplotlib).  The
 commands that drive these plots, with all options and output files, are in the
 *Visualization* section of :doc:`../cli_section`.  This page documents the
 Python interface.
@@ -25,7 +25,7 @@ Features
 - Total and species/site projected DOS plots with spin and layout options
 - Pairwise and cumulative Jij, DMI and alpha plots against pair distance
 - Real-space 2D maps of Jij, Dij and ``|D/J|`` with symmetry-completed shells
-- Lattice Fourier transforms J(q) and alpha(q) along high-symmetry paths
+- Lattice Fourier transforms J(q), D(q) and alpha(q) along high-symmetry paths
 - Static 3D structure schematics with and without exchange paths
 - SCF convergence traces and campaign status, overview, runtime and T_c plots
 
@@ -146,7 +146,7 @@ Exchange, DMI and damping plots
    :members: plot_exchange_compare
 
 .. automodule:: rsutil.viz.plot_exchange_q
-   :members: plot_exchange_q, site_couplings, SiteCouplings, lattice_fourier, damping_branches,
+   :members: plot_exchange_q, site_couplings, SiteCouplings, lattice_fourier, dmi_branches, damping_branches,
              hermiticity_error, high_symmetry_path, QPath
 
 Structure schematics
