@@ -9,10 +9,7 @@ scaling a campaign.
 > **Controlled pilot high-throughput RS-LMTO workflows are supported within
 > the explicitly documented support matrix.** Some workflows remain
 > `RESTRICTED`, `EXPERIMENTAL`, or `UNSUPPORTED` according to the
-> [HT readiness report](HT_READINESS_REPORT). That report's qualification
-> evidence was gathered on the 0.11.0rc1 candidate; the
-> [changelog](https://github.com/aibergman/RS-utils/blob/main/CHANGELOG.md)
-> lists what changed in 1.0.0.
+> [support matrix](support_matrix).
 
 ## 1. Install a release wheel
 
@@ -266,8 +263,8 @@ SCF-to-exchange orchestration.
 
 ## Support boundaries
 
-The [HT readiness report](HT_READINESS_REPORT) is authoritative for the
-support matrix. Its labels mean:
+The [support matrix](support_matrix) is authoritative for the
+supported workflows. Its labels mean:
 
 - `READY`: validated within the stated boundary;
 - `RESTRICTED`: usable only with the stated qualification or limited domain;

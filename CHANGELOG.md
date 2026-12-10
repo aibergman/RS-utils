@@ -2,7 +2,7 @@
 
 ## 1.0.0 — 2026-11-17
 
-First public release, distributed on PyPI as `rslmto-utils` under the GNU GPL v3. It follows the 0.11.0rc1 candidate (31 August 2026); the HT readiness evidence in `docs/HT_READINESS_REPORT.md` was gathered on that candidate. Changes since then:
+First public release, distributed on PyPI as `rslmto-utils` under the GNU GPL v3. It follows the 0.11.0rc1 candidate (31 August 2026); the HT qualification evidence was gathered on that candidate. Changes since then:
 
 ### New workflows
 
@@ -53,4 +53,4 @@ Release candidate for controlled high-throughput (HT) RS-LMTO pilot use.
 ### Compatibility and qualification
 
 - Traditional `rsutil -S` and `rsutil -J` workflows remain supported.
-- `0.11.0rc1` is intended for controlled HT pilot use. Some workflows remain `RESTRICTED`, `EXPERIMENTAL`, or `UNSUPPORTED` according to the readiness matrix; this release does not promise universal RS-LMTO workflow coverage.
+- `0.11.0rc1` is intended for controlled HT pilot use. Some workflows remain `RESTRICTED`, `EXPERIMENTAL`, or `UNSUPPORTED` according to the support matrix; this release does not promise universal RS-LMTO workflow coverage.

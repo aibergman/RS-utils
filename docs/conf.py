@@ -41,9 +41,6 @@ templates_path = ['_templates']
 exclude_patterns = [
     '_build',
     'dev',
-    'HT_BASELINE_INVENTORY.md',
-    'HT_FOUNDATION_BLUEPRINT.md',
-    'HT_REMEDIATION_BLUEPRINT.md',
     'notes',
     'Thumbs.db',
     '.DS_Store',

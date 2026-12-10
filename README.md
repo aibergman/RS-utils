@@ -16,10 +16,8 @@ The package is distributed on PyPI as **`rslmto-utils`**; you import it as
 > **High-throughput workflows:** controlled high-throughput RS-LMTO use is
 > supported within the documented support matrix; some workflows remain
 > restricted or experimental. Start with the
-> [HT quick start](docs/HT_QUICKSTART.md) and review the [HT readiness
-> report](docs/HT_READINESS_REPORT.md), whose qualification evidence was
-> gathered on the 0.11.0rc1 candidate (see the [changelog](CHANGELOG.md) for
-> what changed since).
+> [HT quick start](docs/HT_QUICKSTART.md) and review the
+> [support matrix](docs/support_matrix.md).
 
 ## Components
 
@@ -332,8 +330,8 @@ Campaign generation is setup-only and does not submit jobs. Inspect the
 rendered script and supply the executable, launcher, modules, and resources
 for the target site. `status` and `collect` use filesystem evidence only;
 they do not query Slurm or retry jobs. See [HT_CAMPAIGNS.md](docs/HT_CAMPAIGNS.md)
-and [HT_READINESS_REPORT.md](docs/HT_READINESS_REPORT.md) for the support
-matrix and closeout evidence.
+and the [support matrix](docs/support_matrix.md) for the support
+boundaries.
 
 Entry-level Slurm resources are optional operational metadata. When overrides
 are present, rendering groups entries into homogeneous resource classes and

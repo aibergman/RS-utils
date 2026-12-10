@@ -1,9 +1,3 @@
-
-.. RS-utils documentation master file, created by
-   sphinx-quickstart on Tue Feb 11 14:55:38 2025.
-   You can adapt this file completely to your liking, but it should at least
-   contain the root `toctree` directive.
-
 Welcome to RS-utils's documentation!
 ====================================
 
@@ -77,6 +71,7 @@ Getting Started
    :caption: High-throughput workflows:
 
    HT_QUICKSTART
+   support_matrix
    HT_SETUP
    HT_CIF
    HT_CAMPAIGNS
@@ -88,13 +83,6 @@ Getting Started
    HT_TRANSPORT_DAMPING_FORMATS
    HT_TESTING
    HT_COMPATIBILITY_CONTRACT
-   HT_READINESS_REPORT
-
-.. toctree::
-   :maxdepth: 1
-   :caption: Release:
-
-   RELEASE_CHECKLIST
 
 .. toctree::
    :maxdepth: 2
