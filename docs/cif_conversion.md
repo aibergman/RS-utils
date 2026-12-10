@@ -28,7 +28,9 @@ and `--sqs` then apply as usual, so the cell is never replicated twice.
 
 ## Conventions
 
-- `alat` is in Å and defaults to the length of the first lattice vector.
+- `alat` is in Å and defaults to the length of the first lattice vector of the
+  cell as given in the CIF, measured before any primitive-cell reduction or
+  supercell replication.
   `a(:, i)` and `crd(:, j)` are written in units of `alat`.
 - Symmetry is not used. Every atom of the cell is its own electronic type:
   `izp = no = iu = ib = irec = atom index`, and
@@ -41,8 +43,8 @@ and `--sqs` then apply as usual, so the cell is never replicated twice.
   to its **standard primitive cell**: for example the
   8-atom cubic zinc-blende FeN cell becomes 2 atoms with
   `a = (½,½,0), (½,0,½), (0,½,½)`. `--cell conventional` keeps the cell stored
-  in the CIF. Primitive lattices (P) are never changed. `alat` is the
-  conventional cell length in both cases. The I, A, B, C and R reductions use
+  in the CIF. Primitive lattices (P) are never changed. `alat` is taken
+  from the CIF cell in both cases. The I, A, B, C and R reductions use
   the usual crystallographic primitive vectors.
   If the standard reduction cannot be applied, pymatgen's primitive cell is
   used and a warning says that the vector orientation may differ.

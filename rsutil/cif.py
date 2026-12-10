@@ -7,7 +7,7 @@ structure onto the RS-LMTO source-namelist conventions:
 
 * lattice vectors ``a(:, i)`` and site coordinates ``crd(:, j)`` are written
   in units of ``alat``; ``alat`` itself is in angstrom and defaults to the
-  length of the first lattice vector, as ``cif2cell`` does;
+  length of the first lattice vector of the CIF cell, as ``cif2cell`` does;
 * symmetry is **not** used by RS-LMTO here, so every atom of the cell is its
   own electronic type: ``izp = no = iu = ib = irec = atom index``, and
   ``ntot = nbas = nrec = nbulk_bulk = ntype = number of atoms``;
@@ -233,13 +233,14 @@ def read_cif(
     ----------
     alat:
         Length unit in angstrom for the written namelists.  Defaults to the
-        length of the first lattice vector of the CIF (conventional) cell.
+        length of the first lattice vector of the cell as given in the CIF,
+        measured before any primitive-cell reduction or supercell replication.
     supercell:
         Ordered replication ``(n1, n2, n3)`` applied after parsing.
     cell:
         ``"primitive"`` (default, as cif2cell) reduces a centred CIF cell to
         its standard primitive cell; ``"conventional"`` keeps the CIF cell.
-        ``alat`` always refers to the conventional cell length unless given.
+        Unless given, ``alat`` is taken from the CIF cell in both modes.
     site_tolerance:
         Fractional distance below which pymatgen merges duplicate sites.
     """
