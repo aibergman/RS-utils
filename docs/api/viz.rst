@@ -7,8 +7,8 @@ Overview
 --------
 
 The :mod:`rsutil.viz` package plots RS-LMTO data: interactive 3D structures
-(PyVista), DOS, exchange/DMI/damping tables, 2D exchange maps, static 3D
-schematics, SCF convergence and campaign monitoring figures (Matplotlib).  The
+(PyVista), DOS, exchange/DMI/damping tables, 2D exchange maps, J(q), D(q)
+and alpha(q) in reciprocal space, static 3D schematics, SCF convergence and campaign monitoring figures (Matplotlib).  The
 commands that drive these plots, with all options and output files, are in the
 *Visualization* section of :doc:`../cli_section`.  This page documents the
 Python interface.
@@ -25,6 +25,7 @@ Features
 - Total and species/site projected DOS plots with spin and layout options
 - Pairwise and cumulative Jij, DMI and alpha plots against pair distance
 - Real-space 2D maps of Jij, Dij and ``|D/J|`` with symmetry-completed shells
+- Lattice Fourier transforms J(q), D(q) and alpha(q) along high-symmetry paths
 - Static 3D structure schematics with and without exchange paths
 - SCF convergence traces and campaign status, overview, runtime and T_c plots
 
@@ -93,6 +94,20 @@ and the mean-field T_c of a calculation:
     tc, matrix, sublattices = mean_field_tc(rows)
     print(f"T_c(MFA) = {tc:.0f} K for sublattices {sublattices}")
 
+J(q) at any wave vector, with q in units of the reciprocal lattice vectors of
+``lattice.nml``:
+
+.. code-block:: python
+
+    import numpy as np
+    from rsutil.viz._common import RunInputs
+    from rsutil.viz.plot_exchange_q import site_couplings, lattice_fourier
+
+    origins = origin_dirs(Path("calc/LS"))
+    couplings = site_couplings(load_exchange_pairs(origins), RunInputs.find(origins[0][1]), "J")
+    q = np.array([[0, 0, 0], [0.5, 0.5, 0.5]])
+    print(np.linalg.eigvalsh(lattice_fourier(couplings, q)))   # branches in mRy
+
 The interactive viewer:
 
 .. code-block:: python
@@ -112,6 +127,12 @@ Plotting API
 The plotting modules import Matplotlib only when a figure is drawn, so the
 data functions below work without it.
 
+DOS plots
+~~~~~~~~~
+
+.. automodule:: rsutil.viz.plot_dos
+   :members: plot_dos, get_curves, read_fermi_energy
+
 Exchange tables
 ~~~~~~~~~~~~~~~
 
@@ -129,6 +150,10 @@ Exchange, DMI and damping plots
 
 .. automodule:: rsutil.viz.plot_exchange_compare
    :members: plot_exchange_compare
+
+.. automodule:: rsutil.viz.plot_exchange_q
+   :members: plot_exchange_q, site_couplings, SiteCouplings, lattice_fourier, dmi_branches, damping_branches,
+             hermiticity_error, high_symmetry_path, QPath
 
 Structure schematics
 ~~~~~~~~~~~~~~~~~~~~

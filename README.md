@@ -42,7 +42,8 @@ The package is distributed on PyPI as **`rslmto-utils`**; you import it as
   Berry-curvature and spin-texture analysis, DOS and DOS moments. Needs only
   NumPy/SciPy/Matplotlib/Spglib/seekpath, no Fortran runtime.
 - **Plotting (`rsutil viz`):** DOS, exchange/DMI/damping against distance,
-  real-space exchange maps, structure schematics, SCF convergence, campaign
+  real-space exchange maps, reciprocal-space J(q), D(q) and α(q), comparison
+  of exchange calculations, structure schematics, SCF convergence, campaign
   monitoring and interactive structure viewers.
 - **Fortran library and tools:** namelist I/O, lattice processing and sphere
   calculations, built with CMake.
@@ -118,6 +119,7 @@ rsutil dos --lattice lattice.nml --hamiltonian rs2txt.dat --mesh 6 6 6 --electro
 # Exchange-interaction jobs, then plots of the finished calculation
 rsutil --exchange --cutoff 3.0 --unique
 rsutil viz exchange ./calc/LS --view both
+rsutil viz exchange-q ./calc/LS                # J(q), D(q), alpha(q)
 
 # Campaign: validate a specification, create run directories, render Slurm
 rsutil campaign validate examples/campaigns/pilot.json
