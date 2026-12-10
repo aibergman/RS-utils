@@ -40,7 +40,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip wheel --no-deps --wheel-dir wheelhouse .
           python -m pip install --no-deps wheelhouse/*.whl
-          pip install sphinx myst-parser sphinx-rtd-theme
+          # numpy is imported by rsutil at autodoc time; the other optional
+          # dependencies are mocked in docs/conf.py.
+          pip install numpy sphinx myst-parser sphinx-rtd-theme
 
       - name: Check CLI flag documentation coverage
         run: python scripts/check_docs_cli_flags.py
