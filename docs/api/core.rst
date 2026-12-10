@@ -3,6 +3,9 @@
 The ``core`` submodule
 ======================
 
+Overview
+--------
+
 :mod:`rsutil.core` contains the dependency-light contracts shared by setup,
 exchange, result parsing, campaign generation, and ASE interoperability.  The
 models use stable zero-based site and pair identities and provide explicit
@@ -29,8 +32,7 @@ Hashing and filesystem primitives
 
 The hashing helpers provide canonical JSON, ordinary content hashes, and
 scientific hashes.  The path helpers create owned temporary/staging workspaces
-and perform atomic replacement; they are the basis of the non-destructive HT
-setup and campaign contracts.
+and perform atomic replacement; they are the basis of the non-destructive setup and campaign contracts.
 
 Public API
 ----------

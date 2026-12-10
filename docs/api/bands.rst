@@ -1,9 +1,14 @@
 .. _bands_submodule:
 
-The `bands` submodule: Band Structure and DOS Analysis
-=======================================================
+The ``bands`` submodule
+=======================
 
-The **`bands`** submodule provides comprehensive pure-Python band structure and DOS analysis for RS-LMTO real-space Hamiltonians with advanced features for publication-quality visualization and analysis.
+Overview
+~~~~~~~~
+
+:mod:`rsutil.bands` provides pure-Python band structure and DOS analysis for
+RS-LMTO real-space Hamiltonians, with projections, spin/topology analysis and
+publication-quality plots.
 
 **Required input files:**
 
@@ -768,17 +773,9 @@ Installation Requirements
 
     pip install rsutil seekpath pymatgen
 
-**For developers**:
-
-.. code-block:: bash
-
-    git clone <repo>
-    cd RS-utils
-    pip install -e . [seekpath,pymatgen]
-
 See Also
-~~~~~~~~~
+~~~~~~~~
 
-See the command examples in this page for band/DOS workflows. High-throughput
-deployment and support boundaries are covered in :doc:`quickstart` and
-:doc:`support_matrix`.
+The ``rsutil bands`` and ``rsutil dos`` commands are described in
+:doc:`../cli_section`; supported configurations are listed in
+:doc:`../support_matrix`.

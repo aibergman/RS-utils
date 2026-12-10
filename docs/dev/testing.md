@@ -1,11 +1,11 @@
 # Reproducible testing
 
-The supported test environment is Python 3.11 or newer. CI exercises the
-complete Python 3.11 suite on Linux, from both an editable install and an
-installed wheel.
-The HT test extra contains pytest, ASE, and the optional
-band-analysis dependencies used by the complete checked-in suite; the core
-runtime does not require ASE or PyVista.
+This page explains how to set up an environment, run the test suite, and
+verify an installed wheel.
+
+The supported test environment is Python 3.11 or newer on Linux. The `test`
+extra installs pytest, ASE, and the optional band-analysis dependencies used
+by the full suite; the core runtime does not require ASE or PyVista.
 
 ## Linux clean checkout
 
@@ -27,7 +27,7 @@ python -m pytest -q
 ```
 
 The editable install invokes the PEP 517 build backend and builds the
-protected Fortran extension in the environment, placing the ABI-qualified
+Fortran extension in the environment, placing the ABI-qualified
 artifact directly in the rsutil/ package. The install itself is sufficient;
 do not manually copy a shared library or run build_ext --inplace. To build a
 wheel as a separate check, install the wheel builder and run:
@@ -39,9 +39,9 @@ python -m build --wheel
 
 ## Installed-wheel artifact verification
 
-The artifact lane must install the built wheel into a venv outside the
+Install the built wheel into a venv outside the
 checkout, with no editable install and no `PYTHONPATH` pointing at the source.
-The following is the complete local verification sequence:
+The complete verification sequence is:
 
 ```bash
 sudo apt-get update
@@ -89,11 +89,10 @@ The external copy is intentional: it prevents checkout files from satisfying
 imports or fixture lookups while the path assertion proves both the Python
 package and compiled extension came from the installed wheel.
 
-The release wheel therefore has the same package-local layout as the editable
-install: the native artifact is embedded under rsutil/ and is loaded from
-that installed package directory. The supported primary native release lane
-is Linux; other platforms remain subject to their existing compiler and CMake
-toolchain support.
+The wheel has the same package-local layout as the editable install: the
+native extension is embedded under rsutil/ and loaded from the installed
+package directory. Linux is the primary supported platform; other platforms
+depend on the available compiler and CMake toolchain.
 
 The optional extras are:
 
@@ -103,16 +102,20 @@ The optional extras are:
 - `test` for the complete checked-in pytest suite;
 - `full` for all optional runtime features.
 
-The package version is `1.0.0`. The wheel and installed
-artifact checks in this page are the release evidence path; the editable
-installation above remains the developer/source-test workflow.
 
-## Setup fixed-point regression
+## Markers and skips
 
-The deterministic setup contract is tested by promoting `lattice_new.nml` and
-`input_new.nml` from a first `-S` pass to the next pass with identical options.
-The scientifically relevant generated namelists must be semantically equal;
-formatting differences alone are not significant.  This regression records
-the observed fixed-point property for representative single-site and
-multisite/multispecies fixtures.  It is test evidence, not a user workflow:
-production setup performs one pass only.
+Tests that need the compiled Fortran setup kernel carry the `native` marker
+and are skipped when the extension is missing. Tests for optional features
+(ASE, matplotlib, scipy, spglib, seekpath) skip themselves with
+`pytest.importorskip` when the package is not installed, so install the
+`test` extra to run the complete suite. Select or exclude native tests with
+`pytest -m native` or `pytest -m "not native"`.
+
+## Setup idempotence test
+
+One test promotes `lattice_new.nml` and `input_new.nml` from a first `-S`
+pass to the next pass with identical options and checks that the generated
+namelists are semantically equal (formatting differences are ignored). It
+covers single-site and multisite/multispecies cases. This is a test only;
+production setup performs a single pass.

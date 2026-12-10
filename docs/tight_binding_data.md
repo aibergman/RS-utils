@@ -1,10 +1,12 @@
 # Versioned tight-binding data
 
-RS-utils supports the versioned real-space export written by the
-`fable_v4` `hamiltonian_paoflow_io` module. The source reference is the
-[`fable_v4` writer](https://raw.githubusercontent.com/rslmtoasa/rslmtoasa/fable_v4/source/hamiltonian_paoflow_io.f90).
+This page describes the real-space tight-binding export of RS-LMTO and how
+RS-utils reads it and exports it as a machine-learning dataset.
 
-## Supported fable_v4 files
+RS-utils reads the versioned real-space export written by RS-LMTO's
+`hamiltonian_paoflow_io` module.
+
+## Supported files
 
 The exporter writes a pair of files, normally `rs_tb.meta` and `rs_tb.tb`.
 
@@ -23,10 +25,10 @@ positions_cart
 <one-based site index and three Cartesian coordinates per site>
 ```
 
-The current writer may also provide `fermi_energy <value> [unit]`,
-`spin_representation`, `soc_representation`, or `control_nsp`. They are
-optional because the current upstream writer does not emit a Fermi level or
-the `control%nsp` value in the TB metadata file.
+The metadata file may also contain `fermi_energy <value> [unit]`,
+`spin_representation`, `soc_representation`, or `control_nsp`. These are
+optional; RS-LMTO does not currently write a Fermi level or `control%nsp`
+into the metadata file.
 
 `rs_tb.tb` starts with `# rs-tb-hoppings-v1`. Data records have twelve fields:
 
@@ -44,7 +46,7 @@ H(k)[site_i, site_j] += H(R) * exp(+2π i k_fractional · R)
 ```
 
 The complex value is preserved as native `complex128` in ML export. The
-versioned writer has no overlap-matrix output, so `TightBindingModel.overlap`
+export contains no overlap matrix, so `TightBindingModel.overlap`
 is absent for this format.
 
 `norb_scalar` and `block_size` establish a two-channel spinor layout when
@@ -70,13 +72,11 @@ Use `read_fable_v4_tb(..., input_path=...)` when this distinction is needed.
 | `value` | native complex hopping values, dtype `complex128` |
 
 The JSON carries schema, units, structure, basis, spin/SOC metadata, source
-hashes and other provenance. No HDF5/Zarr dependency is required. A future
-large-scale storage backend can use the same explicit identity arrays.
+hashes and other provenance. No HDF5/Zarr dependency is required.
 
-Legacy `rs2txt.dat` remains readable by the existing bands reader. Its
-conversion method, `HamiltonianReader.to_tight_binding_model(lattice)`, is
-fail-closed unless its Cartesian displacement maps to exactly one periodic
-site/translation identity. The converter solves the legacy displacement
-equation directly in the supplied lattice basis; it does not impose a
-bounded translation search. Legacy band/DOS analysis does not require this
-conversion.
+`rs2txt.dat` is read by the bands reader. Its
+conversion method, `HamiltonianReader.to_tight_binding_model(lattice)`, fails
+unless its Cartesian displacement maps to exactly one periodic
+site/translation identity. The converter solves the displacement
+equation directly in the supplied lattice basis, with no bounded translation
+search. Band and DOS analysis do not require this conversion.

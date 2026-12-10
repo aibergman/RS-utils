@@ -1,8 +1,10 @@
 # Campaigns
 
-HT-16 adds a small JSON campaign layer. It generates setup inputs and
-provenance directories; it does not execute RS-LMTO or act as a scheduler.
-The intended architecture is:
+A campaign is a small JSON specification that describes many RS-LMTO
+calculations. This page is for users who prepare, run, and collect such
+campaigns. `rsutil campaign` generates setup inputs and provenance
+directories, renders Slurm scripts, and reports status; it does not execute
+RS-LMTO or act as a scheduler. The workflow is:
 
 ```text
 prepared RS source -> SCF campaign -> converged canonical result
@@ -63,10 +65,10 @@ An entry can use `source` instead of `structure`. A directory source must
 contain `lattice.nml` and `input.nml`; an explicit source mapping can provide
 `lattice` and `input` file paths. Per-entry setup values override
 `setup_template`. `exchange` is retained as optional metadata for later
-post-SCF job generation and is not executed by HT-16.
+post-SCF job generation; campaign creation does not execute it.
 
 Setup options are the same `SetupSpec` values used by `rsutil setup bulk`
-(also available through the legacy `rsutil -S` shortcut); add
+(also available through the `rsutil -S` shortcut); add
 `"preset": "KS"` to `setup_template` or an entry's `setup` to set
 `use_kspace = .true.` in the generated `&self` namelist. Because setup values
 contribute to scientific identity, changing the preset changes the entry ID.
@@ -76,8 +78,7 @@ Generated `input_new.nml` also defaults `strux_backend` to `'strux_lib'` in its
 `resources` is optional entry-level operational metadata. Resource allocation
 is operational policy, not scientific calculation identity: changing
 `ntasks`, memory, or time does not change an entry ID or create a new
-scientific calculation. Older campaign JSON without `resources` remains
-valid.
+scientific calculation. `resources` may be omitted.
 
 For source trees that already contain prepared RS-LMTO bundles, scaffold a
 conservative SCF campaign without converting CIF files or generating new
@@ -125,8 +126,8 @@ not infer converter options, versions, symmetry tolerances, or chemical
 agreement between the CIF and namelists.
 
 When distortion or SQS is requested, the campaign requires the corresponding
-seed (`seed` for lattice/basis distortion and `sqs_seed` for SQS). This keeps
-campaign generation reproducible.
+seed (`seed` for lattice/basis distortion and `sqs_seed` for SQS), so campaign
+generation is reproducible.
 
 ## IDs, paths, and collisions
 
@@ -160,21 +161,21 @@ rsutil campaign validate examples/campaigns/pilot.json
 rsutil campaign create examples/campaigns/pilot.json --destination pilot-runs
 ```
 
-The generated top-level `campaign_index.json` is
-`rsutil-campaign-index-v1`; each `run_manifest.json` retains the existing
-`rsutil-run-v1` setup manifest and adds a versioned
-`rsutil-campaign-run-v2` campaign identity, materialized-input hashes, and
+The generated top-level `campaign_index.json` has schema
+`rsutil-campaign-index-v1`; each `run_manifest.json` contains the
+`rsutil-run-v1` setup manifest plus a `rsutil-campaign-run-v2` campaign
+identity, materialized-input hashes, and
 external-run metadata. The campaign identity also records the logical source
 `input.nml` and `lattice.nml` paths with their source hashes, so manifests can
 be traced back to the exact prepared bundle. Its integrity hash covers the campaign identity and
 setup scientific identity fields, but it is only a tamper-evident record of
-history—not the root of trust for reuse. Reuse uses the explicit
-`fresh_regeneration_v1` contract described above. Older campaign manifests
-without this explicit contract are not reused implicitly.
+history, not the basis for reuse. Reuse is decided by the fresh regeneration
+described above; manifests that do not declare the
+`fresh_regeneration_v1` contract are not reused.
 
 ## Slurm arrays, status, and collection
 
-HT-17 consumes the generated index and writes two transparent artifacts. The
+`render-slurm` reads the generated index and writes two transparent artifacts. The
 run list is a stable tab-separated table with zero-based array index, entry
 ID, run path, and manifest path. The script uses that table, quotes paths, and
 runs one user-selected command in the selected run directory. The wrapper
@@ -216,10 +217,8 @@ entries are homogeneous. A homogeneous campaign without entry overrides and
 without that flag keeps the familiar root-level single array. The resource
 plan records each entry ID, run directory, class, effective task/CPU/memory/
 time settings, and the class artifacts. It does not infer MPI ranks from
-`nbulk_bulk`, `ntot`, `nbas`, or chemical species. RS-utils intentionally does
-not yet claim an optimal automatic MPI sizing model; use initial HT campaigns
-to collect scaling, wall-time, and convergence evidence before adopting a
-separate resource policy.
+`nbulk_bulk`, `ntot`, `nbas`, or chemical species; choose resources from your
+own scaling, wall-time, and convergence tests.
 
 Filesystem status is intentionally conservative and does not query Slurm. It
 retains three independent axes for each entry:
@@ -233,8 +232,8 @@ retains three independent axes for each entry:
 The convenience `status` is `COMPLETED_VALID` only when execution exited zero,
 the output is parser-valid, and SCF convergence is explicit. A parseable
 non-converged or convergence-unknown result is collected as data but is not a
-successful scientific result. A report without execution evidence is legacy
-or unknown and is never promoted to success. A stale parseable report cannot
+successful scientific result. A report without execution evidence has unknown
+origin and is never promoted to success. A stale parseable report cannot
 override a current non-zero execution record.
 
 ```bash
@@ -275,8 +274,8 @@ unknown completed entries. Raw file references and SHA-256 hashes, campaign
 entry IDs, and both index and manifest-content hashes are retained.
 Exchange sub-job manifests, when present, are collected by their canonical
 pair lists and parent campaign entry ID. Retries, restarts, dependency graphs,
-and scheduler daemons remain outside this layer and belong at a future
-AiiDA/workflow-engine boundary.
+and scheduler daemons are outside the scope of campaigns; use a workflow engine
+for those.
 
 ## Explicit exchange stage
 
@@ -339,5 +338,5 @@ requested with `--unique`. The magnetic reference defaults to `collinear_fm`
 parents resolve to `unknown` and are not reduced. Use
 `--magnetic-reference` / `--magnetic-axis` to override.
 
-Exchange is an explicit second campaign stage. RS-utils does not yet
-implement a generic automatic SCF→exchange DAG or retry engine.
+RS-utils does not chain SCF and exchange automatically and does not retry
+jobs.

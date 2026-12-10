@@ -1,10 +1,11 @@
 # Safe setup for automated workflows
 
-The high-throughput setup API validates the source namelists before invoking
-the legacy Fortran kernel, runs that kernel in an isolated worker, validates
+This page describes the validated setup workflow, for users who script setup
+or run it inside campaigns. Setup validates the source namelists before
+invoking the Fortran kernel, runs that kernel in an isolated worker, validates
 the generated files, and publishes them transactionally. The Python API is
-the machine-facing interface; the legacy `-S` flag remains available for
-interactive use.
+the machine-facing interface; the `-S` flag (see {doc}`compatibility`) is
+available for interactive use.
 
 ```python
 from pathlib import Path
@@ -40,19 +41,19 @@ The optional `--preset KS` flag enables `use_kspace = .true.` in the
 defaults `strux_backend` to `'strux_lib'` unless a backend is specified
 in the source `input.nml`.
 
-The report is optional and does not change the ordinary human-readable
-console output. Its top-level schemas are `rsutil-setup-report-v1` and
+The report is optional and does not change the human-readable console
+output. Its top-level schemas are `rsutil-setup-report-v1` and
 `rsutil-run-v1`; diagnostic `code` values are stable machine-facing values,
 separate from human messages. Deterministic structure/setup hashes exclude
-  timestamps, while the manifest records actual operation start/finish times
-  and the worker/build environment separately. Stochastic provenance lists
-  active operations and their seeds; a missing seed is only a warning when a
-  stochastic distortion or SQS operation is actually requested.
+timestamps, while the manifest records actual operation start/finish times
+and the worker/build environment separately. Stochastic provenance lists
+active operations and their seeds; a missing seed is only a warning when a
+stochastic distortion or SQS operation is actually requested.
 
 ## Lattice count validation
 
-Setup validation follows the RS-LMTO `fable_v4` meanings of the lattice
-counts; they are not interchangeable:
+Setup validation uses the RS-LMTO meanings of the lattice counts; they are
+not interchangeable:
 
 - `ntot` sizes the primitive-cell `crd`, `izp`, `no`, `iu`, and `ib` tables.
 - `nrec` sizes `irec` and identifies recursion representatives.
@@ -71,5 +72,5 @@ are available. For layered/interface inputs (`calctype='L'`), it checks
 `nrec = nlay` and `ntype = 2*nbulk_bulk + nlay`. Atom labels are checked
 against `ntype`, not `nrec`, because impurity and surface workflows can have
 frozen/reference labels in addition to recursion entries. Cluster-dependent
-index bounds remain delegated to the protected RS-LMTO kernel because the
-cluster does not exist at preflight time.
+index bounds are checked by the RS-LMTO kernel itself, because the cluster
+does not exist at validation time.

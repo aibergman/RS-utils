@@ -1,6 +1,6 @@
 # UppASD input formats
 
-Example inputs for UppASD. The structure is:
+This page summarises the UppASD input files that RS-utils exports. Example inputs for UppASD. The structure is:
 - One main input file. Hardcoded to inpsd.dat name
 - External files for atom positions, magnetic moments, and exchange interactions.
 

@@ -1,13 +1,12 @@
-# Compatibility contract
+# Legacy commands and compatibility
 
-This contract defines the external behavior protected during the
-high-throughput refactor. It is subordinate to the governing foundation
-blueprint and is based on the checked-out baseline documented in the
-repository's HT baseline inventory.
+This page is for users with existing RS-LMTO workflows and scripts. It lists
+the legacy command-line flags that RS-utils keeps, the file names and
+directory layouts that stay stable, and the behaviour you can rely on.
 
-## Preserved interfaces
+## Legacy flags
 
-The following legacy flag interfaces remain supported:
+These flag forms are supported alongside the `rsutil <subcommand>` interface:
 
 ```text
 rsutil -S ...
@@ -16,80 +15,57 @@ rsutil -J ...
 rsutil --exchange ...
 ```
 
-`-S`/`--setup` processes `lattice.nml` and `input.nml` from the working
-directory and produces setup outputs. `-J`/`--exchange` builds exchange input
-directories from the conventional RS-LMTO files. New APIs and aliases may be
-added behind these flags, but the flags are not removed or made dependent on
-a new subcommand design.
+- `-S` / `--setup` processes `lattice.nml` and `input.nml` from the working
+  directory and produces the setup outputs. The equivalent subcommand is
+  `rsutil setup bulk`.
+- `-J` / `--exchange` builds exchange input directories from the conventional
+  RS-LMTO files (`lattice.nml`, `input.nml`, `clust`, `report.out`).
 
-## Ordinary names and layouts
+Both flags are documented in {doc}`cli_section`.
 
-When the operation is scientifically valid, implementations retain the
-ordinary names and recognizable layout expected by existing workflows:
+## File names and layouts
 
-| Workflow | Existing names/layout to preserve |
+Setup and exchange keep the file names and directory layout used by existing
+RS-LMTO workflows:
+
+| Workflow | File names and layout |
 |---|---|
 | Setup input | `lattice.nml`, `input.nml` |
 | Setup generated namelists | `lattice_new.nml`, `input_new.nml` |
-| Setup sphere/potential artifacts | `radii.out`, `spheres.log`, `<label>.nml`, `<label>_out.nml` |
+| Setup sphere/potential files | `radii.out`, `spheres.log`, `<label>.nml`, `<label>_out.nml` |
 | Exchange inputs | `Atom_<index>/lattice.nml`, `Atom_<index>/input.nml`, copied `<label>_out.nml` files |
 | Exchange source data | `clust`, `report.out`, and root `lattice.nml`/`input.nml` |
-| Optional exchange mapping | `R_ij` mapping artifact when the option is available and requested |
+| Optional exchange mapping | `R_ij` mapping file, written when requested with `--rij-out` |
 
-With `--max-pairs-per-job N` the directories are `Atom_<index><letters>`
-(`Atom_1a`, `Atom_1b`, ...), each holding a slice of at most `N` pairs; the
-default keeps `Atom_<index>`.
+With `--max-pairs-per-job N` the exchange directories are
+`Atom_<index><letters>` (`Atom_1a`, `Atom_1b`, ...), each holding a slice of
+at most `N` pairs; the default keeps `Atom_<index>`.
 
-`Atom_<index>` is a compatibility disk/job layout, not the scientific pair
-identity. Future services may use an isolated staging area and commit these
-familiar artifacts on success.
+`Atom_<index>` is a disk and job layout only. The identity of an exchange
+pair is the periodic key `(i, j, R)`, where `R` is an integer lattice
+translation (see {doc}`exchange_jobs`).
 
-## Compatibility meaning
+## What you can rely on
 
-Compatibility is semantic and workflow-oriented. Harmless changes to
-whitespace, namelist ordering, diagnostics formatting, and additional
-manifest/report files are allowed. Existing scientifically meaningful
-parameters, site ordering, output meaning, and ordinary downstream workflow
-conventions must remain stable unless a documented safety or correctness
-change applies.
+- Generated files are readable by the RS-LMTO workflows for the supported
+  modes. Whitespace, namelist ordering, and diagnostic formatting may differ
+  between releases, and additional manifest or report files may appear next to
+  the familiar ones; scientifically meaningful parameters, site ordering, and
+  output meaning do not change.
+- Setup source inputs are left unchanged when an operation fails.
+- Setup runs the Fortran kernel in an isolated worker workspace and publishes
+  the results only on success.
+- Setup and campaign operations record any stochastic operation and its seed.
+  Deterministic operations do not need a seed; a requested distortion or SQS
+  without a seed is rejected for campaigns.
+- Exchange directories that rsutil did not generate are never overwritten
+  unless you pass `--force-legacy-collision`.
+- Symmetry reduction is conservative for SOC and magnetic states (see
+  {doc}`exchange_symmetry`).
+- If an explicitly requested output cannot be written, the command fails
+  rather than continuing silently.
+- Raw calculation output is retained when results are parsed.
 
-Byte-for-byte identity is not required. Generated files must remain readable
-by the legacy RS-LMTO workflows for the supported modes.
-
-## Permitted behavior changes
-
-A behavior may change only when the old behavior is demonstrably one of the
-following:
-
-- scientifically incorrect or based on an invalid pair/symmetry identity;
-- ambiguous or nondeterministically unsafe;
-- vulnerable to stale-file or stale-directory reuse;
-- capable of leaving partially modified source inputs;
-- incapable of propagating a worker, mapping, or parsing failure;
-- dependent on undocumented implementation accidents, private third-party
-  attributes, or unsafe in-process process termination.
-
-Each such change requires an explicit note in the master blueprint and a
-focused regression or correctness test in the task that introduces it. The
-protected Fortran numerical algorithms and their scientifically meaningful
-defaults are not changed merely for code style or HT performance.
-
-## Specific HT invariants
-
-- Setup source inputs remain unchanged on failed operations.
-- Future HT setup execution isolates fixed Fortran filenames and fatal-stop
-  behavior in a worker workspace.
-- Deterministic setup and campaign operations record active stochastic
-  operations, applicable seeds, and relevant provenance; deterministic
-  operations do not require a meaningless seed.
-- Exchange scientific identity is the periodic `(i, j, R)` key, where `R` is
-  an integer lattice translation; `Atom_<index>` remains serialization only.
-- Symmetry reduction is conservative for SOC/magnetic states and does not
-  mutate third-party private symmetry state.
-- Explicitly requested output failures propagate as operation failures.
-- Raw calculation evidence is retained when results are parsed.
-
-ASE `Atoms <-> RSStructure` is the supported structure boundary. Automatic
-ASE-to-LMTO setup-source generation is experimental and requires explicit
-opt-in because its generated LMTO policy is not an HT-ready scientific
-contract.
+ASE `Atoms <-> RSStructure` conversion is the supported structure boundary
+(see {doc}`ase_interop`). Automatic generation of LMTO setup sources from ASE
+is experimental and requires explicit opt-in.

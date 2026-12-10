@@ -109,18 +109,7 @@ Overview of common commands
    :maxdepth: 2
    :caption: Python API reference
 
-   rsutil_module
-   core_submodule
-   setup_submodule
-   cif_submodule
-   campaign_submodule
-   results_submodule
-   ase_module
-   bands_submodule
-   viz_submodule
-   exchange_map_module
-   exchange_submodule
-   export_submodule
+   api/index
 
 .. toctree::
    :maxdepth: 1

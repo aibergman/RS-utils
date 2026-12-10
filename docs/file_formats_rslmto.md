@@ -1,5 +1,8 @@
 # RS-LMTO lattice and exchange file formats
 
+This page shows the layout of the RS-LMTO lattice namelist and the exchange
+output tables.
+
 Lattice information is found in the lattice.nml. Lattice vectors in a(:,:) and basis vectors in crd(). Type is determined by izp. Cartesian coordinates (with alat=1).
 
 ```
@@ -52,8 +55,8 @@ Columns itype, jtype, r_ij, d_ij , |r_ij|
        1       1     -1.000000   -1.000000    0.000000      0.000190    0.000118   -0.000145     1.414214
 ```
 
-The current `fable_v4` exchange writer emits `jij`, `dij`, and `aij` values
-in mRy after multiplying the internal values by `1e3/(4*pi)`. The nine
+The RS-LMTO exchange writer emits `jij`, `dij`, and `aij` values in mRy.
+Displacements and distances use the lattice length unit of the calculation. The nine
 `aij` values are a raw anisotropic `A` tensor, not the complete exchange
 tensor. Because the writer outputs the whole Fortran array, the values are in
 column-major order: flat values `a1..a9` reconstruct as

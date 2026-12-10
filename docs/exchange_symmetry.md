@@ -1,5 +1,8 @@
 # Exchange symmetry reduction
 
+This page explains how RS-utils reduces the set of exchange pairs by crystal
+symmetry, and which magnetic configurations it supports.
+
 RS-utils uses the canonical periodic pair identity
 
 ```text
@@ -57,18 +60,15 @@ unverified magnetic equivalence.
 | magnetic space group / time reversal | off/on | not implemented; time reversal is never assumed |
 | unknown | off/on | conservative identity-only |
 
-The RS-LMTO `fable_v4` control contract distinguishes collinear `nsp=1/2`
+RS-LMTO's `control.nsp` distinguishes collinear `nsp=1/2`
 from noncollinear `nsp=3/4`, and identifies SOC in `nsp=2/4`; it does not
-provide a machine-readable magnetic-space-group contract for this reducer.
+encode the magnetic space group.
 Therefore `nsp` encodes spin representation/SOC, not FM versus AFM order.
 Missing or unsupported `nsp` is explicit unknown. When order is unknown,
 `unique=True` retains all candidate pairs and emits a warning. `nsp=2` SOC
 reduction uses the z axis unless `--magnetic-axis` is given.
-See [`control.f90`](https://raw.githubusercontent.com/rslmtoasa/rslmtoasa/fable_v4/source/control.f90#L51-L66)
-and the exchange routine's explicit pair-list loop in
-[`exchange.f90`](https://raw.githubusercontent.com/rslmtoasa/rslmtoasa/fable_v4/source/exchange.f90#L148-L166).
 
-## Legacy SOC convention
+## SOC option
 
 The Boolean `--soc` option does not claim generic noncollinear magnetic-space-
 group support. It requests SOC and must agree with source `control.nsp`; it
@@ -89,6 +89,6 @@ reverses the magnetization is excluded. An uncertain mapping or magnetic
 validity excludes the operation and leaves the pair unreduced.
 
 Use `--full-pairs` (or `full_pairs=True` in the exchange service) to disable
-reduction for validation against the complete candidate pair set. The legacy
-`--shell-width` argument remains accepted but no longer defines scientific
-equivalence.
+reduction for validation against the complete candidate pair set. The
+`--shell-width` argument is accepted but does not define equivalence; only
+exact symmetry orbits are used.

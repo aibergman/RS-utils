@@ -3,8 +3,11 @@
 The ``campaign`` submodule
 ==========================
 
+Overview
+--------
+
 The :mod:`rsutil.campaign` package prepares reproducible high-throughput
-(HT) runs around the existing RS-LMTO setup operation.  It is deliberately a
+(HT) runs around the existing RS-LMTO setup operation.  It is a
 filesystem and artifact layer: it validates inputs, materializes isolated run
 directories, writes manifests, renders an optional Slurm array helper, and
 collects local evidence.  It does **not** submit jobs, query a scheduler,
@@ -63,7 +66,7 @@ hashes.
 Scaffolding records an optional ``source.cif`` snapshot in campaign metadata,
 under ``metadata.structure_sources`` keyed by structure alias.  This records
 the crystallographic source file present when scaffolding ran; it is
-historical/source provenance only and does not assert that the CIF
+source provenance only and does not assert that the CIF
 deterministically generated ``input.nml`` or ``lattice.nml``.  The prepared
 RS-LMTO files remain the authoritative campaign inputs.  ``campaign validate``
 and ``campaign create`` do not revalidate or require ``source.cif`` after
@@ -137,38 +140,16 @@ summaries.
 Monitoring plots
 ----------------
 
-The same evidence can be plotted with ``rsutil viz campaign`` (see the
-*Visualization* section of :doc:`cli_section`). The plots read only the files
-that ``status`` and ``collect`` read, and they change nothing:
+The same evidence can be plotted with ``rsutil viz campaign``; see
+:doc:`../cli_section` and :doc:`viz`.  The plots only read the files that
+``status`` and ``collect`` read.
 
-.. code-block:: bash
+Command line
+------------
 
-    rsutil viz campaign status campaign_root/ --stage campaign_root/exchange
-    rsutil viz campaign overview campaign_root/     # after rsutil campaign collect
-    rsutil viz campaign runtime campaign_root/
-    rsutil viz campaign exchange campaign_root/exchange
-    rsutil viz scf --campaign campaign_root/
-
-``status`` shows the summary status of every entry in array order,
-``overview`` flags outlying Fermi energies, moments and SCF behaviour,
-``runtime`` compares wall times with the requested Slurm limits, and
-``exchange`` ranks materials by mean-field T_c and site damping.
-
-Command-line entry points
--------------------------
-
-.. code-block:: bash
-
-    rsutil campaign validate examples/campaigns/ht18_pilot.json
-    rsutil campaign create examples/campaigns/ht18_pilot.json --destination ht18-runs
-    rsutil campaign render-slurm ht18-runs/campaign_index.json \
-        --executable /opt/rs-lmto/bin/rs-lmto --launcher 'srun --exclusive' \
-        --resource cpus_per_task=8 --time 02:00:00
-    rsutil campaign status ht18-runs
-    rsutil campaign collect ht18-runs --csv ht18-runs/results.csv
-
-See :doc:`campaigns` for the file-level contract and :doc:`support_matrix`
-for qualification boundaries.
+The lifecycle above is available as ``rsutil campaign`` subcommands; see
+:doc:`../cli_section`.  The file-level contract is in :doc:`../campaigns` and
+qualification boundaries are in :doc:`../support_matrix`.
 
 Public API
 ----------

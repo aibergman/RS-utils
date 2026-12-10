@@ -1,5 +1,8 @@
 # Exchange result parsing
 
+This page describes how RS-utils reads RS-LMTO exchange tables and what it
+exports.
+
 RS-utils represents magnetic interactions as an `ExchangeSet` of
 `InteractionRecord` objects keyed by the canonical
 `PairKey(i, j, R)`.  `i` and `j` are zero-based reference-cell sites and `R`
@@ -7,11 +10,11 @@ is an integer translation in the reference lattice basis.  The output table's
 `itype` and `jtype` columns are one-based and are converted only at this
 boundary.
 
-## Supported table evidence
+## Supported tables
 
-The checked-in RS-LMTO fixture `examples/export/MnSi` contains the following
-stable, headerless tables.  The column names below are also the names used in
-the checked-in format note `docs/file_formats_rslmto.md`.
+RS-LMTO writes the following headerless tables (an example is in
+`examples/export/MnSi`). The column names are the same as in
+[RS-LMTO file formats](file_formats_rslmto).
 
 | File family | Columns, in order | Parsed field | Unit |
 | --- | --- | --- | --- |
@@ -22,15 +25,10 @@ the checked-in format note `docs/file_formats_rslmto.md`.
 
 The first five fields after the two indices are Cartesian displacement
 coordinates in the same scale as the supplied `RSStructure`; `|r_ij|` is a
-redundant distance check. The current `fable_v4` writer multiplies scalar
-exchange, DMI, and `aij` tensor values by `1.0d3/(4.0d0*pi)` before writing
-the corresponding files, establishing the source output unit as mRy. See
-[`exchange.f90` in `fable_v4`](https://raw.githubusercontent.com/rslmtoasa/rslmtoasa/fable_v4/source/exchange.f90#L941-L1005)
-for the scaling and [`jijso`/`dijso`/`aijso` writers](https://raw.githubusercontent.com/rslmtoasa/rslmtoasa/fable_v4/source/exchange.f90#L1038-L1071)
-for the file mapping. Parsed values retain the numeric source value and
-source unit; no conversion is performed during parsing. For a known
-`fable_v4` filename, a contradictory `# unit:` header is rejected with
-`SOURCE_UNIT_MISMATCH`; the source writer contract remains authoritative.
+redundant distance check. RS-LMTO writes scalar exchange, DMI, and `aij`
+tensor values in mRy. Parsed values keep the numeric value and source unit;
+no conversion is performed during parsing. For a standard RS-LMTO filename, a
+contradictory `# unit:` header is rejected with `SOURCE_UNIT_MISMATCH`.
 
 The three source observables are kept separate:
 
@@ -42,7 +40,7 @@ J_full         derived complete tensor, only when J_iso, D_vector, and
                A_anisotropic all have compatible known energy units
 ```
 
-For `fable_v4`, the derived tensor follows the source convention:
+The derived tensor follows the RS-LMTO convention:
 
 \[
 \mathsf{J}^{full}_{ij} = J_{ij}\mathsf{I} +
@@ -73,8 +71,8 @@ only when a header explicitly states it; it is not inferred from a filename.
 ## Geometry units
 
 `ExchangePair` carries `length_unit` alongside its Cartesian displacement and
-distance. Exchange JSON and legacy `R_ij` mapping artifacts preserve this
-field; legacy data with no recoverable physical scale is labeled `unknown` or
+distance. Exchange JSON and `R_ij` mapping artifacts preserve this
+field; data with no recoverable physical scale is labeled `unknown` or
 `lattice`, never assumed to be Angstrom.
 
 ## Pair mapping and validation
@@ -86,7 +84,7 @@ identities, never primitive-site indices. Rows are mapped using those type
 values plus Cartesian displacement against the self-contained pair evidence in
 `rsutil_exchange_manifest.json` and, when available, the supplied reference
 structure. A missing, mismatched, or ambiguous mapping is fatal. Unambiguous
-legacy manifests remain readable. RS-utils does not independently merge or
+older manifests remain readable. RS-utils does not independently merge or
 split chemically identical RS sites.
 
 Parser failures are raised as result-parser errors.  Physics validation is
@@ -117,15 +115,12 @@ convenience/interop product generated from the parsed `ExchangeSet`; it does
 not reparse raw exchange output.  Structured versioned RS-utils exchange
 results remain the authoritative representation.
 
-The raw tensor is serialized under `anisotropic_exchange_tensor`; the old
-`exchange_tensor` input key remains readable as a deprecated compatibility
-alias.
+The raw tensor is serialized under `anisotropic_exchange_tensor`; the older
+`exchange_tensor` key is still accepted when reading.
 
-## Evidence boundary
+## Units of headerless tables
 
-The checked-in real MnSi fixture is headerless, so its source unit is supplied
-by the audited `fable_v4` writer contract above. No raw fixture values were
-changed. The result schema remains `rsutil-exchange-result-v1` because units
-were already serialized explicitly per quantity; old serialized records that
-say `Ry` remain `Ry` when loaded and are not silently migrated. Reparse the
-raw source file to obtain the corrected mRy interpretation.
+Headerless tables such as the MnSi example carry no unit; RS-utils assigns mRy
+from the RS-LMTO writer convention. Exported records state their unit per
+quantity, and a record saved with a different unit keeps that unit when
+loaded. Reparse the raw output file to regenerate the result.

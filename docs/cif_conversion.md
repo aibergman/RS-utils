@@ -1,8 +1,9 @@
 # CIF to RS-LMTO source files
 
 `rsutil setup cif` converts an ordered CIF into the `lattice.nml` and
-`input.nml` pair that `rsutil setup bulk` consumes. It replaces the external
-`cif2cell` step. Parsing and space-group expansion use pymatgen, which is
+`input.nml` pair that `rsutil setup bulk` consumes, so no external converter
+is needed. This page is for users starting from a crystal structure file.
+Parsing and space-group expansion use pymatgen, which is
 already a core dependency.
 
 ```bash
@@ -23,8 +24,7 @@ print(files.ct, files.neighbors_min)
 `setup bulk --cif` writes `lattice.nml` and `input.nml` into the working
 directory and refuses to replace existing ones unless `--overwrite-source` is
 given. The CIF is converted as one unit cell; the setup's own `--supercell`
-and `--sqs` then apply as usual, so the cell is never replicated twice. The
-legacy `-S` flag is unchanged.
+and `--sqs` then apply as usual, so the cell is never replicated twice.
 
 ## Conventions
 
@@ -36,16 +36,14 @@ legacy `-S` flag is unchanged.
 - Atoms are ordered by descending atomic number, then by CIF site label, and
   labelled `<Element><running count>` (`Ga1`, ..., `Ni1`, ..., `Mn1`).
 - Fractional coordinates are wrapped into `[0, 1)`. pymatgen rounds values
-  such as `0.3333` to `1/3`; this matches `cif2cell` and is reported as a
-  warning.
+  such as `0.3333` to `1/3`; this is reported as a warning.
 - **Cell choice.** By default a centred CIF cell (F, I, A, B, C, R) is reduced
-  to its **standard primitive cell**, as `cif2cell` does: for example the
+  to its **standard primitive cell**: for example the
   8-atom cubic zinc-blende FeN cell becomes 2 atoms with
   `a = (½,½,0), (½,0,½), (0,½,½)`. `--cell conventional` keeps the cell stored
   in the CIF. Primitive lattices (P) are never changed. `alat` is the
-  conventional cell length in both cases. The F reduction is checked against
-  `cif2cell`; the I, A, B, C and R reductions use the usual crystallographic
-  primitive vectors and have not been compared with `cif2cell` output.
+  conventional cell length in both cases. The I, A, B, C and R reductions use
+  the usual crystallographic primitive vectors.
   If the standard reduction cannot be applied, pymatgen's primitive cell is
   used and a warning says that the vector orientation may differ.
 - `--supercell N1 N2 N3` replicates the (primitive or conventional) cell as an
@@ -71,15 +69,13 @@ are often run with more than 15. `r2` defaults to `ct**2`.
 ## What is *not* derived from the CIF
 
 `rc`, `wav`, and the `&calculation`, `&self`, `&energy`, `&control`, `&mix`,
-and `&hamiltonian` groups are settings to review. Pass `--template input.nml` to reuse the non-structural groups from an
+and `&hamiltonian` groups are settings you should review. Pass `--template input.nml` to reuse the non-structural groups from an
 existing input instead of the built-in defaults.
 
 ## Limitations
 
 - Partially occupied (disordered) CIFs are rejected with the offending sites
-  listed. SQS or ordered-supercell handling of disorder is not implemented.
+  listed. Disorder is not handled by the converter; use an ordered cell, or
+  the setup's `--sqs` option on an ordered cell.
 - Existing `lattice.nml`/`input.nml` are never replaced unless `--overwrite`
-  is given.
-
-Validated against `cif2cell 2.1.0` output for the pre-martensitic Ni2MnGa
-structure (ICSD 190387, 24 atoms) in `tests/data/cif`.
+  is given (`--overwrite-source` with `setup bulk --cif`).

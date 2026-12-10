@@ -3,6 +3,9 @@
 The ``results`` submodule
 =========================
 
+Overview
+--------
+
 :mod:`rsutil.results` provides versioned, unit-aware result contracts for
 RS-LMTO runs.  Parsers retain source provenance and diagnostics instead of
 silently guessing when a file is malformed, ambiguous, unsupported, or uses
@@ -26,7 +29,7 @@ The transport boundary is explicit.  Stable supported conductivity and
 damping records use :class:`ConductivityResult` and :class:`DampingResult`;
 ambiguous or unsupported source formats return an
 :class:`UnsupportedTransportResult` with the reason and provenance rather than
-inventing a parser contract.  See :doc:`transport_damping_formats` for the
+inventing a parser contract.  See :doc:`../transport_damping_formats` for the
 format audit and support boundary.
 
 Tight binding and ML export
@@ -43,7 +46,7 @@ Units
 
 :class:`Quantity` attaches an explicit :class:`Unit` to scalar and structured
 values.  Parsing does not convert source values.  Conversion is opt-in and is
-currently defined for the Ry/mRy pair used by interaction outputs.
+defined for the Ry/mRy pair used by interaction outputs.
 
 Public API
 ----------

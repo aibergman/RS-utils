@@ -40,12 +40,21 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip wheel --no-deps --wheel-dir wheelhouse .
           python -m pip install --no-deps wheelhouse/*.whl
-          pip install sphinx myst-parser sphinx-rtd-theme sphinx-autodoc-typehints
+          pip install sphinx myst-parser sphinx-rtd-theme
 
-      - name: Build documentation
+      - name: Check CLI flag documentation coverage
+        run: python scripts/check_docs_cli_flags.py
+
+      - name: Build documentation (warnings are errors)
         run: |
           cd docs
-          make clean html
+          make clean html SPHINXOPTS="-W --keep-going"
+
+      - name: Check external links (non-blocking)
+        continue-on-error: true
+        run: |
+          cd docs
+          python -m sphinx -b linkcheck . _build/linkcheck
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

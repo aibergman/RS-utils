@@ -3,6 +3,9 @@
 ASE interoperability
 ====================
 
+Overview
+--------
+
 The optional :mod:`rsutil.ase` adapter converts between ASE ``Atoms`` and the
 canonical :class:`rsutil.core.RSStructure`.  Install the extra with
 ``pip install rsutil[ase]``.  Importing :mod:`rsutil.core` itself does not
@@ -24,10 +27,10 @@ ASE lengths are represented in Å; conversion from ``angstrom``, ``bohr``,
     structure = from_ase(atoms)
     restored = to_ase(structure)
 
-ASE-to-setup source generation is an explicitly experimental convenience path.
-It writes placeholder LMTO namelists and requires ``experimental=True`` after
-reviewing the generated policy; it is not an HT-ready automatic setup policy.
-The supported HT ASE contract is the structure conversion pair above.
+ASE-to-setup source generation is an experimental convenience path.  It
+writes placeholder LMTO namelists and requires ``experimental=True``; it is not
+an automatic setup policy.  The supported contract is the structure conversion
+pair above.
 
 .. automodule:: rsutil.ase
    :members:

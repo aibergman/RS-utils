@@ -1,10 +1,10 @@
-<!-- REVIEW: This matrix was carried over from the pre-1.0 qualification and should be reviewed by the maintainer. -->
-
 # Support matrix
 
-This page states which high-throughput (HT) workflows in RS-utils are
-validated, which are usable only with qualifications, and which are not
-supported.
+<!-- REVIEW: This matrix was carried over from the pre-1.0 qualification and should be reviewed by the maintainer. -->
+
+This page is for users deciding what to rely on. It states which RS-utils
+workflows (including high-throughput campaigns) are validated, which are
+usable only with qualifications, and which are not supported.
 
 ## Status labels
 
@@ -17,8 +17,8 @@ supported.
 
 | Capability | Status | Qualification |
 | --- | --- | --- |
-| Ordinary bulk setup | READY | Validated with bcc, FeN and FePt fixtures against the real Fortran worker; setup is isolated and transactional. |
-| HCP setup | RESTRICTED | Generic lattice validation is covered, but no end-to-end HCP worker fixture is validated. |
+| Ordinary bulk setup | READY | Tested with bcc, FeN and FePt examples; setup is isolated and transactional. |
+| HCP setup | RESTRICTED | Generic lattice validation is covered, but no end-to-end HCP setup run is validated. |
 | Supercell setup | READY | Seeded supercell generation is deterministic and non-destructive. |
 | Surface setup | RESTRICTED | Unequal-count semantics validate; surface potential generation is not claimed. |
 | Impurity/defect setup | RESTRICTED | Impurity label/count semantics validate; no broad defect workflow is claimed. |
@@ -33,19 +33,19 @@ supported.
 | AFM/ferrimagnetic symmetry | RESTRICTED | Conservative identity/full-pair behavior only; no general magnetic reduction is claimed. |
 | Generic noncollinear symmetry | UNSUPPORTED | No general equivalence is asserted; a full inventory and domain review would be required. |
 | SCF parsing/convergence | READY | Converged, non-converged, malformed, unknown and execution-failure states are distinct. |
-| Conductivity | UNSUPPORTED | Insufficient machine-readable unit/operator context; the parser fails closed. |
-| Damping | UNSUPPORTED | Insufficient validated format/context; no scientific readiness claim. |
-| Legacy interaction output formats | RESTRICTED | Audited scalar/DMI current formats are ready; legacy or unverified tensor variants require explicit review. |
+| Conductivity | UNSUPPORTED | Insufficient machine-readable unit/operator context; the parser refuses such input. |
+| Damping | UNSUPPORTED | Insufficient validated format/context. |
+| Older interaction output formats | RESTRICTED | Audited scalar/DMI current formats are ready; older or unverified tensor variants require explicit review. |
 | Versioned current interaction formats | READY | Versioned result schemas preserve source units, provenance and tensor meaning for the supported scalar/DMI paths. |
 | Versioned TB | READY | Versioned metadata, index base, units and provenance are preserved on export. |
-| Legacy TB | RESTRICTED | Conversion and geometry checks are exact and fail closed; legacy source formats require explicit review. |
+| Older tight-binding formats | RESTRICTED | Conversion and geometry checks are exact and fail closed; older source formats require explicit review. |
 | ASE structure interop | READY | `Atoms <-> RSStructure` conversion preserves identity and units. |
-| ASE automatic setup | EXPERIMENTAL | Requires explicit opt-in; a placeholder policy, not production setup generation. |
+| ASE automatic setup | EXPERIMENTAL | Requires explicit opt-in; a placeholder policy, not a production setup generator. |
 | Campaign generation | READY | Deterministic identity, collision detection and seeded reproducibility. |
 | Authoritative campaign/exchange reuse | READY | Fresh regeneration rejects coordinated tampering of scientific files and historical manifests. |
 | Slurm rendering | READY | Shell-safe array script and run-list rendering. |
-| Slurm execution | RESTRICTED | Validated only with controlled local execution; no scheduler or remote cluster execution has been validated. |
-| Convergence-aware status/collection | READY | Filesystem-only status, parse failures, sidecars, hashes, continuation, stale-report and execution-state handling. |
+| Slurm execution | RESTRICTED | Validated only with controlled local execution; execution through a real scheduler or remote cluster is not validated. |
+| Convergence-aware status/collection | READY | Filesystem-only status; handles parse failures, sidecars, hashes, stale reports and execution state. |
 | Collection | READY | Result collection and sidecar/provenance handling. |
 | AiiDA integration | UNSUPPORTED | Outside the validated boundary. |
 | UppASD workflow integration | UNSUPPORTED | Outside the validated boundary; UppASD export remains available. |
@@ -54,11 +54,11 @@ supported.
 
 ## Known limitations
 
-- Transport/damping parsers and full tensor writer support remain fail-closed
-  or experimental because no upstream format evidence is available for them.
-- The legacy setup kernel can report `lld=21` for the default historical
-  setup while the normalized spec carries `rec_steps=20`; this is kept as a
-  compatibility warning.
+- Transport/damping parsers and full tensor writer support are fail-closed
+  or experimental because no upstream format specification is available for
+  them.
+- The setup kernel can report `lld=21` for the default setup while the
+  normalized spec carries `rec_steps=20`; this is reported as a warning.
 - Electronic reports can contain explicit `Not converged!` markers and do not
   establish units for every energy/moment field; the parser does not infer
   convergence or units.
@@ -67,4 +67,4 @@ supported.
   the input/metadata contract.
 - Generic noncollinear magnetic symmetry, scheduler submission/retry/restart,
   database backends, ML training, AiiDA integration and automated UppASD
-  workflow integration are not part of the HT workflow.
+  workflow integration are not part of the campaign workflow.

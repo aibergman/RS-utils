@@ -37,6 +37,19 @@ autodoc_mock_imports = [
 ]
 
 
+# -- Link checking -----------------------------------------------------------
+# Used by ``python -m sphinx -b linkcheck`` (non-blocking CI step).
+linkcheck_timeout = 15
+linkcheck_retries = 2
+linkcheck_workers = 5
+linkcheck_ignore = [
+    r'https?://localhost(:\d+)?/?.*',
+    r'https?://127\.0\.0\.1(:\d+)?/?.*',
+    r'https://github\.com/[^/]+/[^/]+/(pull|compare)/new.*',
+    r'https://github\.com/[^/]+/[^/]+/issues/new.*',
+]
+
+
 templates_path = ['_templates']
 exclude_patterns = [
     '_build',
@@ -73,6 +86,18 @@ OLD_PAGE_REDIRECTS = {
     'HT_TESTING': 'dev/testing.html',
     'HT_READINESS_REPORT': 'support_matrix.html',
     'RELEASE_CHECKLIST': 'index.html',
+    'rsutil_module': 'api/rsutil.html',
+    'core_submodule': 'api/core.html',
+    'setup_submodule': 'api/setup.html',
+    'cif_submodule': 'api/cif.html',
+    'campaign_submodule': 'api/campaign.html',
+    'results_submodule': 'api/results.html',
+    'ase_module': 'api/ase.html',
+    'bands_submodule': 'api/bands.html',
+    'viz_submodule': 'api/viz.html',
+    'exchange_map_module': 'api/exchange_map.html',
+    'exchange_submodule': 'api/exchange.html',
+    'export_submodule': 'api/export.html',
 }
 
 _REDIRECT_TEMPLATE = (
