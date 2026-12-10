@@ -780,5 +780,5 @@ See Also
 ~~~~~~~~~
 
 See the command examples in this page for band/DOS workflows. High-throughput
-deployment and support boundaries are covered in :doc:`HT_QUICKSTART` and
+deployment and support boundaries are covered in :doc:`quickstart` and
 :doc:`support_matrix`.

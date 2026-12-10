@@ -1,4 +1,4 @@
-# HT-safe setup
+# Safe setup for automated workflows
 
 The high-throughput setup API validates the source namelists before invoking
 the legacy Fortran kernel, runs that kernel in an isolated worker, validates

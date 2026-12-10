@@ -11,7 +11,7 @@ boundary.
 
 The checked-in RS-LMTO fixture `examples/export/MnSi` contains the following
 stable, headerless tables.  The column names below are also the names used in
-the checked-in format note `docs/notes/RSLMTO_format.md`.
+the checked-in format note `docs/file_formats_rslmto.md`.
 
 | File family | Columns, in order | Parsed field | Unit |
 | --- | --- | --- | --- |

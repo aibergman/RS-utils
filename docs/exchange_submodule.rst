@@ -24,8 +24,8 @@ HT exchange service and contracts
 The current HT-facing API separates reference interpretation, canonical pair
 mapping, symmetry reduction, job generation, manifests, and execution plans.
 The identity of a periodic pair is ``PairKey(i, j, R)``; source site identity
-and RS type identity are retained separately.  See :doc:`HT_EXCHANGE_JOBS`,
-:doc:`HT_EXCHANGE_RESULTS`, and :doc:`HT_EXCHANGE_SYMMETRY` for the file and
+and RS type identity are retained separately.  See :doc:`exchange_jobs`,
+:doc:`exchange_results`, and :doc:`exchange_symmetry` for the file and
 qualification contracts.
 
 .. automodule:: rsutil.exchange.pairs

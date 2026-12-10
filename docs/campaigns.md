@@ -1,4 +1,4 @@
-# Deterministic HT campaigns
+# Campaigns
 
 HT-16 adds a small JSON campaign layer. It generates setup inputs and
 provenance directories; it does not execute RS-LMTO or act as a scheduler.

@@ -4,7 +4,7 @@ CIF conversion
 ==============
 
 ``rsutil.cif`` converts ordered CIF files into RS-LMTO ``lattice.nml`` and
-``input.nml``. See :doc:`HT_CIF` for the conventions and :doc:`cli_section` for
+``input.nml``. See :doc:`cif_conversion` for the conventions and :doc:`cli_section` for
 the command-line interface.
 
 .. code-block:: python

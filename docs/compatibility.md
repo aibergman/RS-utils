@@ -1,4 +1,4 @@
-# RS-utils HT Compatibility Contract
+# Compatibility contract
 
 This contract defines the external behavior protected during the
 high-throughput refactor. It is subordinate to the governing foundation

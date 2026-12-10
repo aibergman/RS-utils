@@ -40,8 +40,6 @@ autodoc_mock_imports = [
 templates_path = ['_templates']
 exclude_patterns = [
     '_build',
-    'dev',
-    'notes',
     'Thumbs.db',
     '.DS_Store',
 ]
@@ -54,3 +52,49 @@ html_theme = 'sphinx_rtd_theme'
 html_theme_options = {
     'collapse_navigation': False,  # Expand the navigation by default
 }
+
+
+# -- Redirect stubs for renamed pages ----------------------------------------
+# GitHub Pages cannot serve server-side redirects, so after an HTML build we
+# write small meta-refresh pages under the old file names.
+# Mapping: old html stem -> new html page (relative to the output root).
+OLD_PAGE_REDIRECTS = {
+    'HT_QUICKSTART': 'quickstart.html',
+    'HT_SETUP': 'setup_safety.html',
+    'HT_CIF': 'cif_conversion.html',
+    'HT_CAMPAIGNS': 'campaigns.html',
+    'HT_EXCHANGE_JOBS': 'exchange_jobs.html',
+    'HT_EXCHANGE_RESULTS': 'exchange_results.html',
+    'HT_EXCHANGE_SYMMETRY': 'exchange_symmetry.html',
+    'HT_TIGHT_BINDING': 'tight_binding_data.html',
+    'HT_ASE': 'ase_interop.html',
+    'HT_TRANSPORT_DAMPING_FORMATS': 'transport_damping_formats.html',
+    'HT_COMPATIBILITY_CONTRACT': 'compatibility.html',
+    'HT_TESTING': 'dev/testing.html',
+    'HT_READINESS_REPORT': 'support_matrix.html',
+    'RELEASE_CHECKLIST': 'index.html',
+}
+
+_REDIRECT_TEMPLATE = (
+    '<!DOCTYPE html>\n<html lang="en">\n<head>\n'
+    '<meta charset="utf-8">\n'
+    '<title>Redirecting...</title>\n'
+    '<link rel="canonical" href="{target}">\n'
+    '<meta http-equiv="refresh" content="0; url={target}">\n'
+    '</head>\n<body>\n'
+    '<p>This page has moved to <a href="{target}">{target}</a>.</p>\n'
+    '</body>\n</html>\n'
+)
+
+
+def _write_redirect_stubs(app, exception):
+    if exception is not None or app.builder.name != 'html':
+        return
+    for old, target in OLD_PAGE_REDIRECTS.items():
+        path = os.path.join(app.outdir, old + '.html')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write(_REDIRECT_TEMPLATE.format(target=target))
+
+
+def setup(app):
+    app.connect('build-finished', _write_redirect_stubs)

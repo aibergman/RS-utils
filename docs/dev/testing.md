@@ -1,4 +1,4 @@
-# Reproducible HT testing
+# Reproducible testing
 
 The supported test environment is Python 3.11 or newer. CI exercises the
 complete Python 3.11 suite on Linux, from both an editable install and an

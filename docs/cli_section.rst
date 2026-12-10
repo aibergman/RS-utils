@@ -376,7 +376,7 @@ current directory and then runs the normal validated setup.
   replace existing ``lattice.nml``/``input.nml``.
 
 Every atom of the cell becomes its own RS electronic type. Partially occupied
-(disordered) CIFs are rejected. See :doc:`HT_CIF` for the conventions, the
+(disordered) CIFs are rejected. See :doc:`cif_conversion` for the conventions, the
 cutoff rule, and the cif2cell comparison.
 
 Lattice Processing

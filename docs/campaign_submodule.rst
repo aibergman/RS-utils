@@ -167,7 +167,7 @@ Command-line entry points
     rsutil campaign status ht18-runs
     rsutil campaign collect ht18-runs --csv ht18-runs/results.csv
 
-See :doc:`HT_CAMPAIGNS` for the file-level contract and :doc:`support_matrix`
+See :doc:`campaigns` for the file-level contract and :doc:`support_matrix`
 for qualification boundaries.
 
 Public API

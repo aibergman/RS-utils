@@ -16,7 +16,7 @@ The package is distributed on PyPI as **`rslmto-utils`**; you import it as
 > **High-throughput workflows:** controlled high-throughput RS-LMTO use is
 > supported within the documented support matrix; some workflows remain
 > restricted or experimental. Start with the
-> [HT quick start](docs/HT_QUICKSTART.md) and review the
+> [HT quick start](docs/quickstart.md) and review the
 > [support matrix](docs/support_matrix.md).
 
 ## Components
@@ -64,7 +64,7 @@ pre-release (for example `1.1.0rc1`), add `--pre`. Without the Fortran kernel
 the pure-Python parts (CIF conversion, bands/DOS, campaigns) still work; only
 the Fortran-backed setup (`rsutil setup bulk`, `-S`) needs it.
 
-For cluster deployment see the [HT quick start](docs/HT_QUICKSTART.md).
+For cluster deployment see the [HT quick start](docs/quickstart.md).
 
 ### Developer checkout
 
@@ -75,7 +75,7 @@ pip install -e '.[test]'
 The editable install builds and exposes the native Fortran library in the
 rsutil/ package automatically. No manual shared-library copying or
 build_ext --inplace step is required. For the complete clean-checkout
-procedure, see [HT_TESTING.md](docs/HT_TESTING.md).
+procedure, see [dev/testing.md](docs/dev/testing.md).
 
 Core runtime dependencies are `numpy`, `f90nml`, and `pymatgen`. Install
 `.[bands]` for band/DOS analysis and plotting, `.[visualization]` for the
@@ -102,7 +102,7 @@ python -m pytest -q
 Release wheels contain the ABI-qualified native library under rsutil/ and
 load it from that installed package directory. For a clean-checkout
 procedure, including the required Linux Fortran toolchain, see
-[HT_TESTING.md](docs/HT_TESTING.md).
+[dev/testing.md](docs/dev/testing.md).
 
 ## CLI Usage
 
@@ -329,7 +329,7 @@ implement a generic automatic SCF→exchange DAG or retry engine.
 Campaign generation is setup-only and does not submit jobs. Inspect the
 rendered script and supply the executable, launcher, modules, and resources
 for the target site. `status` and `collect` use filesystem evidence only;
-they do not query Slurm or retry jobs. See [HT_CAMPAIGNS.md](docs/HT_CAMPAIGNS.md)
+they do not query Slurm or retry jobs. See [campaigns.md](docs/campaigns.md)
 and the [support matrix](docs/support_matrix.md) for the support
 boundaries.
 

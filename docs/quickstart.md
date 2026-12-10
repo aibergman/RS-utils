@@ -1,4 +1,4 @@
-# HT Quick Start
+# Quick start
 
 This page is the shortest path from an installed RS-utils release to
 a controlled high-throughput (HT) pilot. Read the support matrix before
@@ -30,7 +30,7 @@ python -c "import rsutil; print(rsutil.__version__)"
 
 The version check must print `1.0.0`. Developers working on the source
 tree can use `python -m pip install -e '.[test]'`; the reproducible build and
-test procedure is documented in [HT testing](HT_TESTING).
+test procedure is documented in [HT testing](dev/testing).
 
 ## 2. Requirements
 
@@ -44,7 +44,7 @@ test procedure is documented in [HT testing](HT_TESTING).
   generation, status, and collection use local filesystem evidence and do not
   require a scheduler.
 
-See [HT testing](HT_TESTING) for detailed build, wheel, and test requirements.
+See [HT testing](dev/testing) for detailed build, wheel, and test requirements.
 
 ## 3. Legacy single-calculation workflows
 
@@ -153,7 +153,7 @@ For a homogeneous campaign, `render-slurm` writes the familiar
 these files under their class directories. It does not submit them. Inspect
 the rendered files before submitting. `status` and `collect` do not query
 Slurm, retry jobs, restart runs, or manage dependencies.
-See [HT campaigns](HT_CAMPAIGNS) for the full schema and state table.
+See [HT campaigns](campaigns) for the full schema and state table.
 
 ## 5. Interpret statuses scientifically
 
@@ -167,7 +167,7 @@ A parseable result is not necessarily converged. The convenience
 `COMPLETED_VALID` state is reserved for an entry with zero execution exit,
 valid parsed output, and explicit convergence. Non-converged or
 convergence-unknown results remain collectable but are not successful
-scientific results. See the [campaign state table](HT_CAMPAIGNS).
+scientific results. See the [campaign state table](campaigns).
 
 ## 6. Exchange workflow
 
@@ -230,8 +230,8 @@ distinct RS types when the RS input assigns them separately through `izp`.
 The exchange service and parsers also retain explicit source units and
 conservative magnetic-symmetry decisions.
 
-Read [exchange jobs](HT_EXCHANGE_JOBS), [exchange results](HT_EXCHANGE_RESULTS),
-and [exchange symmetry](HT_EXCHANGE_SYMMETRY) before interpreting or reducing
+Read [exchange jobs](exchange_jobs), [exchange results](exchange_results),
+and [exchange symmetry](exchange_symmetry) before interpreting or reducing
 large pair sets.
 
 ## 7. Pilot recommendation

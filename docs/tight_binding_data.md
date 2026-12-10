@@ -1,4 +1,4 @@
-# HT-14: versioned RS-LMTO tight-binding data
+# Versioned tight-binding data
 
 RS-utils supports the versioned real-space export written by the
 `fable_v4` `hamiltonian_paoflow_io` module. The source reference is the

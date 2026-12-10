@@ -1,4 +1,4 @@
-# HT exchange symmetry reduction
+# Exchange symmetry reduction
 
 RS-utils uses the canonical periodic pair identity
 

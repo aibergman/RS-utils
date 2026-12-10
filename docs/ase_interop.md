@@ -1,4 +1,4 @@
-# HT-15 — ASE interoperability
+# ASE interoperability
 
 ASE is an optional boundary adapter.  `RSStructure` remains the native
 RS-utils contract, and ASE objects are not stored in manifests or result
