@@ -545,7 +545,7 @@ current directory and then runs the normal validated setup.
   least ``--ct-neighbors`` atoms (itself included, default 15, as for bcc; use
   19 for fcc) within it.
 - ``--r2``, ``--rc``, ``--alat``, ``--wav``: override ``r2`` (default ``ct**2``),
-  ``rc`` (default 50), ``alat`` (default: conventional cell length, in Å) and ``wav``
+  ``rc`` (default 50), ``alat`` (default: length of the first lattice vector of the cell as given in the CIF, in Å) and ``wav``
   (Wigner-Seitz radius in Å, omitted when not given).
 - ``--template input.nml``: reuse the non-structural namelist groups of an existing input.
 - ``--supercell N1 N2 N3`` (``setup cif`` only): ordered supercell. With

@@ -43,7 +43,7 @@ def run_analysis(analysis_type="high"):
         cmd = [
             sys.executable,
             "-m",
-            "rs_band.complete_analysis",
+            "rsutil.bands.analysis.complete_analysis",
             "--dos-mesh",
             "4",
             "4",
@@ -59,7 +59,7 @@ def run_analysis(analysis_type="high"):
         cmd = [
             sys.executable,
             "-m",
-            "rs_band.complete_analysis",
+            "rsutil.bands.analysis.complete_analysis",
             "--dos-mesh",
             "6",
             "6",
@@ -75,7 +75,7 @@ def run_analysis(analysis_type="high"):
         cmd = [
             sys.executable,
             "-m",
-            "rs_band.complete_analysis",
+            "rsutil.bands.analysis.complete_analysis",
             "--dos-mesh",
             "8",
             "8",
@@ -141,7 +141,6 @@ def main():
         print(f"   - {analysis_type}_dos_data.npz (raw data)")
 
         print(f"\n🎉 TB-LMTO analysis complete!")
-        print("📖 See ANALYSIS_SUITE_SUMMARY.md for detailed documentation")
     else:
         print("\n💡 Troubleshooting tips:")
         print("   - Check that lattice.nml and rs2txt.dat are in current directory")
