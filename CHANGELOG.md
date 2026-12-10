@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### New plots
+
+- `rsutil viz exchange` rewritten on a shared table loader, with DMI (`Dij_pairs.png`) and symmetry-weighted cumulative sums from the exchange manifest.
+- `rsutil viz exchange-map`: real-space 2D maps of Jij, Dij and |D/J| with symmetry-completed shells.
+- `rsutil viz exchange-q`: lattice Fourier transforms J(q) and alpha(q) along a high-symmetry path, with the mean-field T_c and a flag when J(q) peaks away from Gamma.
+- `rsutil viz exchange-compare`, `rsutil viz schematic`, `rsutil viz scf` and `rsutil viz campaign {status,overview,runtime,exchange}`.
+- `rsutil -J --include-onsite` adds the onsite pair to exchange jobs.
+
 ## 1.0.0 — 2026-11-17
 
 First public release, distributed on PyPI as `rslmto-utils` under the GNU GPL v3. It follows the 0.11.0rc1 candidate (31 August 2026); the HT qualification evidence was gathered on that candidate. Changes since then:

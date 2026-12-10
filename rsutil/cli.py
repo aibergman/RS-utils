@@ -1878,6 +1878,7 @@ def create_viz_parser(subparsers):
 
     from .viz.plot_exchange import add_plot_exchange_arguments
     from .viz.plot_exchange_map import add_plot_exchange_map_arguments
+    from .viz.plot_exchange_q import add_plot_exchange_q_arguments
     from .viz.plot_exchange_compare import add_plot_exchange_compare_arguments
     from .viz.plot_schematic import add_plot_schematic_arguments
     from .viz.plot_scf import add_plot_scf_arguments
@@ -1892,6 +1893,8 @@ def create_viz_parser(subparsers):
     for name, add_arguments, module, function, help_text in (
         ("exchange-map", add_plot_exchange_map_arguments, "plot_exchange_map", "plot_exchange_map",
          "Real-space 2D maps of Jij, Dij and |D/J| around each origin atom"),
+        ("exchange-q", add_plot_exchange_q_arguments, "plot_exchange_q", "plot_exchange_q",
+         "Lattice Fourier transforms J(q) and alpha(q) along a high-symmetry path"),
         ("exchange-compare", add_plot_exchange_compare_arguments, "plot_exchange_compare",
          "plot_exchange_compare", "Overlay cumulative J0 and alpha of several exchange calculations"),
         ("schematic", add_plot_schematic_arguments, "plot_schematic", "plot_schematic",

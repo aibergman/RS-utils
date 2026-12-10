@@ -734,6 +734,8 @@ structures. It never runs a calculation.
 - ``rsutil viz dos [FOLDER]``: Plot existing RS-LMTO DOS output files.
 - ``rsutil viz exchange [FOLDER]``: Jij, DMI and pair damping against pair distance.
 - ``rsutil viz exchange-map [FOLDER]``: Real-space 2D maps of Jij, Dij and ``|D/J|``.
+- ``rsutil viz exchange-q [FOLDER]``: Lattice Fourier transforms J(q) and alpha(q)
+  along a high-symmetry path.
 - ``rsutil viz exchange-compare FOLDER [FOLDER ...]``: Overlay cumulative J0 and
   alpha of several exchange calculations.
 - ``rsutil viz schematic [FOLDER]``: Static 3D structure figures, with and without
@@ -872,6 +874,60 @@ Output: ``exchange_map_<origin>.png``.
 
     rsutil viz exchange-map ./calc/LS
     rsutil viz exchange-map ./calc/LS --atom Atom_2 --plane xz --max-layers 2 --rmax 6
+
+Exchange and damping in reciprocal space
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``rsutil viz exchange-q [FOLDER]`` Fourier transforms the pair tables of all
+``Atom_<N>`` origins on the lattice of ``lattice.nml`` and plots them along a
+high-symmetry path. For basis sites s and t,
+
+``J_st(q) = Σ_{j∈t} J_sj exp(i q·(r_j − r_s))``
+
+and likewise for the pair damping, including the onsite term. Each panel shows
+the eigenvalues of this sublattice matrix, one branch per magnetic site, so a
+cell with one magnetic site gives J(q) itself. These are lattice transforms
+only, not magnon energies: no moment lengths or spin-wave normalization enter.
+
+- Shells are completed with the origin site's symmetry, as in ``exchange-map``.
+  A completed image is used only if it lands on a site of the same RS type.
+  Equivalent sites without their own ``Atom_<N>`` folder take the couplings of
+  a computed site through a space-group operation. Origins are placed on basis
+  sites from the exchange manifest, otherwise in order of their RS type.
+- Couplings to sites without exchange data (non-magnetic or not computed) are
+  left out with a warning.
+- The J panel quotes J(Γ) and the mean-field ``T_c = 2/3 J(Γ) / k_B``, the same
+  estimate as ``viz campaign exchange``. If J(q) peaks away from Γ by more than
+  2% of its range, the peak is marked and T_c is not quoted: the reference
+  magnetic state is then not the mean-field ground state on this path.
+- ``alldampings.out`` normalizes alpha_ij by the moment of the origin atom, so
+  the damping matrix is not Hermitian across inequivalent sites; its
+  eigenvalues are still real and are plotted. The alpha panel quotes alpha(Γ),
+  the total site damping, and says so when the table has no onsite term.
+- A warning is printed if the J matrices of different origins disagree by more
+  than 2%, for example origins computed with different cutoffs.
+
+Options:
+
+- ``--observables {jij,alpha} ...``: transforms to plot when present (default: both).
+- ``--alpha-component``: ``transverse`` (default) or a tensor component ``xx`` ...
+  ``zz``; tensor components are rotated with the shell (``R alpha Rᵀ``).
+- ``--path POINT ...``: high-symmetry points to visit, e.g. ``GAMMA X M GAMMA R``
+  (``G`` is accepted for Γ); ``'|'`` starts a new segment. Point names are those
+  seekpath gives for the cell. Default: the seekpath path.
+- ``--npoints``: q points along the whole path (default 300).
+- ``--energy-unit {mRy,meV}``: unit of J(q) (default mRy).
+- ``--no-unfold``, ``--magnetic-axis X Y Z``: as for ``exchange-map``.
+- ``--save-data``: also write ``exchange_q.dat`` with the path distance, q in
+  reciprocal-lattice units, and every branch.
+
+Output: ``exchange_q.png`` (and ``exchange_q.dat``).
+
+.. code-block:: bash
+
+    rsutil viz exchange-q ./calc/LS
+    rsutil viz exchange-q ./calc/LS --observables jij --energy-unit meV --save-data
+    rsutil viz exchange-q ./calc/LS --path GAMMA X M GAMMA R '|' X R
 
 Comparing exchange calculations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1387,7 +1443,7 @@ Quick Reference
     # Analysis and plots
     rsutil bands --lattice lattice.nml --hamiltonian rs2txt.dat --nk 100
     rsutil dos --mesh 6 6 6 --electrons 16 --moments
-    rsutil viz {dos,exchange,exchange-map,exchange-compare,schematic,scf,campaign,lattice,clust} ...
+    rsutil viz {dos,exchange,exchange-map,exchange-q,exchange-compare,schematic,scf,campaign,lattice,clust} ...
 
     # Exchange and export
     rsutil --exchange --unique --cutoff 2.5            # legacy exchange jobs
