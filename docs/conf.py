@@ -27,7 +27,6 @@ author = 'Anders Bergman'
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
 
 extensions = ['sphinx.ext.autodoc', 'sphinx.ext.napoleon', 'myst_parser']
-extensions.append('sphinx.ext.autodoc.typehints')
 
 # Keep the API reference buildable in a lean documentation environment.  These
 # dependencies are optional or platform-specific at import time, so autodoc
