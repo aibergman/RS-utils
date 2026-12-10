@@ -749,9 +749,11 @@ structures. It never runs a calculation.
 All plotting commands write PNG files and need Matplotlib
 (``pip install 'rslmto-utils[bands]'``); the interactive viewers need the
 ``visualization`` extra. Every plotting command accepts ``--dpi``. Commands
-that write several files take ``--output-prefix PREFIX``: a relative prefix is
-placed in the result folder, an absolute one is used as given, and the
-filenames become ``PREFIX_<name>.png``.
+that write into the result folder (``exchange``, ``exchange-map``,
+``exchange-q``, ``schematic``) take ``--output-prefix PREFIX``: a relative
+prefix is placed in the result folder, an absolute one is used as given, and
+the filenames become ``PREFIX_<name>.png``. ``dos``, ``exchange-compare``,
+``scf`` and ``campaign`` take ``--output FILE`` instead.
 
 DOS plotting
 ~~~~~~~~~~~~

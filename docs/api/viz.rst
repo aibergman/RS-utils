@@ -127,6 +127,12 @@ Plotting API
 The plotting modules import Matplotlib only when a figure is drawn, so the
 data functions below work without it.
 
+DOS plots
+~~~~~~~~~
+
+.. automodule:: rsutil.viz.plot_dos
+   :members: plot_dos, get_curves, read_fermi_energy
+
 Exchange tables
 ~~~~~~~~~~~~~~~
 
