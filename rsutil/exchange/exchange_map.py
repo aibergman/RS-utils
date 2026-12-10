@@ -74,7 +74,7 @@ def get_unique_neighbors_per_shell(
     structure: Structure | None = None,
     magnetic_reference: str | None = None,
 ) -> dict[int, list]:
-    """Compatibility wrapper for the pre-HT-09 unique-neighbor reducer."""
+    """Compatibility wrapper for the legacy unique-neighbor reducer."""
 
     return discover_legacy_unique_neighbors(
         cluster,

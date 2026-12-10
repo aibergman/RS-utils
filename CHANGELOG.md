@@ -2,13 +2,13 @@
 
 ## 1.0.0 — 2026-11-17
 
-First public release, distributed on PyPI as `rslmto-utils` under the GNU GPL v3. It follows the 0.11.0rc1 candidate (31 August 2026); the HT readiness evidence in `docs/HT_READINESS_REPORT.md` was gathered on that candidate. Changes since then:
+First public release, distributed on PyPI as `rslmto-utils` under the GNU GPL v3. It follows the 0.11.0rc1 candidate (31 August 2026); the HT qualification evidence was gathered on that candidate. Changes since then:
 
 ### New workflows
 
-- CIF to RS-LMTO conversion (replaces the external `cif2cell` step; see `docs/HT_CIF.md`):
+- CIF to RS-LMTO conversion (replaces the external `cif2cell` step; see `docs/cif_conversion.md`):
   - CIF conversion now reduces centred cells to the standard primitive cell by default, matching `cif2cell` (e.g. 2 atoms for zinc-blende FeN instead of the 8-atom cubic cell). Use `--cell conventional` to keep the CIF cell; this replaces the `--primitive` flag of the unreleased converter.
-  - `rsutil setup cif` / `rsutil.cif`: convert ordered CIF files to RS-LMTO `lattice.nml` and `input.nml` (pymatgen-based, one RS type per atom), validated against `cif2cell` output. See `docs/HT_CIF.md`.
+  - `rsutil setup cif` / `rsutil.cif`: convert ordered CIF files to RS-LMTO `lattice.nml` and `input.nml` (pymatgen-based, one RS type per atom), validated against `cif2cell` output. See `docs/cif_conversion.md`.
   - `rsutil setup bulk --cif FILE` converts a CIF into the working directory and then runs the normal setup; `ct` is chosen automatically from a target neighbour count (`--ct-neighbors`, default 15) unless `--ct` is given.
 - Surface preparation from a converged bulk calculation (`rsutil setup surface`): Miller-index surfaces, layers and empty-sphere types, `--orientation global-z`, in-plane bond alignment, and expansion of an existing surface.
 - Embedded impurity setup in bulk and surface hosts (`rsutil setup impurity`).
@@ -53,4 +53,4 @@ Release candidate for controlled high-throughput (HT) RS-LMTO pilot use.
 ### Compatibility and qualification
 
 - Traditional `rsutil -S` and `rsutil -J` workflows remain supported.
-- `0.11.0rc1` is intended for controlled HT pilot use. Some workflows remain `RESTRICTED`, `EXPERIMENTAL`, or `UNSUPPORTED` according to the readiness matrix; this release does not promise universal RS-LMTO workflow coverage.
+- `0.11.0rc1` is intended for controlled HT pilot use. Some workflows remain `RESTRICTED`, `EXPERIMENTAL`, or `UNSUPPORTED` according to the support matrix; this release does not promise universal RS-LMTO workflow coverage.

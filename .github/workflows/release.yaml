@@ -2,7 +2,7 @@ name: Release
 
 # Builds wheels for Linux and macOS plus the sdist, then publishes them with
 # PyPI trusted publishing (no API tokens). One-time setup on pypi.org and
-# test.pypi.org is described in docs/RELEASE_CHECKLIST.md.
+# test.pypi.org is described in RELEASING.md.
 #
 #   - push of a tag vX.Y.Z  -> publish to PyPI
 #   - manual run            -> choose testpypi (default) or pypi

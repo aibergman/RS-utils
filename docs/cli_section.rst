@@ -3,16 +3,28 @@
 Command-Line Interface (CLI)
 =============================
 
-The **RS-utils CLI** provides single-run ``setup`` workflows, band/DOS
-analysis, visualization, and campaign workflows, plus legacy flags for bulk
-setup, exchange, and export.
+The **RS-utils CLI** (``rsutil``) provides single-run ``setup`` workflows
+(bulk, surface, impurity, CIF conversion), band structure and DOS analysis,
+plotting of calculation output (``viz``), campaign workflows for many
+calculations, and flag-style commands for exchange-job generation and for
+export to UppASD and LMTO47.  Every command is listed here with all of its
+options; ``rsutil <command> --help`` prints the same information.
+
+Where to go next: :doc:`quickstart` (first run and cluster use),
+:doc:`campaigns` (campaign specification and Slurm), :doc:`cif_conversion`
+(CIF conventions), :doc:`setup_safety` (non-destructive setup behaviour),
+:doc:`support_matrix` (what is supported and what is experimental) and
+:doc:`compatibility` (legacy flags and stable file layouts).
 
 Top-level usage:
 
 .. code-block:: bash
 
-    rsutil {setup,bands,dos,campaign,viz} [options]
+    rsutil {setup,bands,dos,exchange,campaign,viz} [options]
     rsutil [--setup|--exchange|--export|--lmto47|--lattice|--clust] [options]
+
+``visualize`` is accepted as an alias of ``viz``.  The flag-style forms in the
+second line are the legacy interface (see `Legacy flags`_).
 
 Common Tasks
 ------------
@@ -51,6 +63,12 @@ Common Tasks
      - ``rsutil setup impurity --host host_run --xyz impurity.xyz --output impurity_run``
    * - Compute DOS + moments
      - ``rsutil dos --lattice lattice.nml --hamiltonian rs2txt.dat --mesh 6 6 6 --electrons 16 --moments``
+   * - Plot DOS files of a finished calculation
+     - ``rsutil viz dos ./calc --output dos.png``
+   * - Create a campaign of setup runs
+     - ``rsutil campaign create examples/campaigns/pilot.json --destination campaign-runs``
+   * - Export a structured exchange result as text
+     - ``rsutil exchange export-text result.json --output exchange.tsv``
 
 Surface preparation
 --------------------
@@ -78,9 +96,12 @@ respectively, in both spin channels.
 
 Options:
 
+* ``--bulk DIR`` (the converged bulk directory) or ``--from-surface DIR`` (an
+  existing RS-utils surface setup to expand) is required, exactly one of the
+  two. ``--output DIR`` is required and names the new surface directory.
 * ``--crystal-sym fcc|bcc|hcp|file`` selects or overrides the bulk symmetry.
   ``file`` requires ``lattice.nml`` in the bulk directory.
-* ``--hkl H K L`` selects a nonzero integer surface normal. For hcp, this is
+* ``--hkl INDEX [INDEX ...]`` selects a nonzero integer surface normal. For hcp, this is
   expanded to Miller-Bravais ``H K -(H+K) L``; four values can also be supplied
   directly as ``H K I L`` with ``I=-(H+K)``.
 * ``--layers`` sets ``nlay``. RS-LMTO uses these near-surface planes as
@@ -113,6 +134,13 @@ Options:
 * ``--n1``, ``--n2``, ``--n3``, ``--rc``, ``--self-steps``, and
   ``--mixing-beta`` set surface calculation controls. Defaults are 32, 32, 32,
   100, 15, and 0.01 respectively.
+* Defaults when building from ``--bulk``: ``--hkl 0 0 1``, ``--layers 6``,
+  ``--empty-spheres 1``, ``--orientation preserve``. When extending with
+  ``--from-surface``, ``--layers`` is required and the geometry and
+  charge-seed options (``--hkl``, ``--crystal-sym``, ``--orientation``,
+  ``--align-bond``, ``--align-bond-to``, ``--n1``, ``--n2``, ``--n3``, ``--rc``,
+  ``--empty-sphere-charge``, ``--charge-sigma``) are rejected because they are
+  inherited from the source setup.
 
 To expand an existing RS-utils surface setup, use it as the restart source:
 
@@ -167,6 +195,17 @@ The host ``clust`` file defines the available sites and limits the largest
 usable growth radius. Every selected site becomes a distinct self-consistent
 type, so larger radii increase the number of types and atom files.
 
+Options:
+
+* ``--host DIR`` (required): converged bulk or surface calculation directory.
+* ``--xyz FILE`` (required): XYZ file with the impurity element symbols and
+  positions in Å.
+* ``--output DIR`` (required): new impurity calculation directory.
+* ``--scf-radius R``: also make host sites within ``R`` Å of an impurity
+  self-consistent (default 0: none).
+* ``--self-steps N``: impurity SCF steps (default 100).
+* ``--mixing-beta B``: impurity mixing parameter (default 0.1).
+
 Band and DOS
 ------------
 
@@ -191,6 +230,70 @@ Band and DOS
     # DOS moments + Fermi level from electron count
     rsutil dos --lattice lattice.nml --hamiltonian rs2txt.dat --mesh 6 6 6 \
                --electrons 16 --moments
+
+Both commands read the Hamiltonian written by RS-LMTO (``rs2txt.dat``, see
+:doc:`tight_binding_data`) and need the ``bands`` extra
+(``pip install 'rslmto-utils[bands]'``).  ``rsutil dos`` computes a DOS from a
+Hamiltonian; ``rsutil viz dos`` plots DOS files that a calculation already wrote.
+
+**Options shared by** ``bands`` **and** ``dos``
+
+====================================  ============================================================
+Option                                Description
+====================================  ============================================================
+``--lattice FILE``                    Lattice file (default: ``lattice.nml``)
+``--hamiltonian FILE``                Hamiltonian file (default: ``rs2txt.dat``)
+``--lattice-format``                  ``rs-lmto``, ``paoflow`` or ``kite`` (default: auto-detect)
+``--hamiltonian-format``              ``rs-lmto``, ``paoflow`` or ``kite`` (default: auto-detect)
+``--energy-range EMIN EMAX``          Energy window (y-axis of band plots, range of the DOS grid)
+``--fermi-energy E``                  Fermi energy in eV (default: 0.0)
+``--temperature T``                   Temperature in K (``bands``: thermal effects, default 0.0;
+                                      ``dos``: default 300.0)
+``--output-prefix PREFIX``            Output file prefix (``bands``: ``bands``; ``dos``: ``dos``)
+====================================  ============================================================
+
+**bands options**
+
+====================================  ============================================================
+Option                                Description
+====================================  ============================================================
+``--nk N``                            Number of k-points along the path (default: 100)
+``--output FILE``                     Band plot file (default: ``band_structure.png``)
+``--projections``                     Compute projected bands instead of total bands
+``--projection``                      ``orbital``, ``site``, ``spin`` or ``all`` (default: ``all``)
+``--projections-mode``                Spin projection display, with ``--projections --projection
+                                      spin``: ``expectation`` (default, <S_z> in [-0.5, 0.5]),
+                                      ``weight_up``, ``weight_down`` (in [0, 1]) or
+                                      ``polarization`` (in [-1, 1])
+``--num-bands N``                     Number of bands to analyse (default: all)
+====================================  ============================================================
+
+The k-path, degenerate-band, Brillouin-zone and export options are described
+under `Advanced Band Structure Features`_; altermagnet, Berry-curvature, spin
+texture and fat-band options under `Band-Related Properties`_.
+
+**dos options**
+
+====================================  ============================================================
+Option                                Description
+====================================  ============================================================
+``--mesh NX NY NZ``                   k-point mesh (default: 6 6 6)
+``--num-energies N``                  Number of energy points (default: 1000)
+``--electrons N``                     Electron count; the Fermi level is determined from it
+``--no-symmetry``                     Disable symmetry reduction of the k-mesh
+``--no-tetrahedron``                  Use Gaussian broadening instead of the tetrahedron method
+``--gaussian-smearing W``             Gaussian width in eV (default: 0.1; with
+                                      ``--no-tetrahedron``)
+``--moments``                         Compute DOS moments instead of the DOS plot
+====================================  ============================================================
+
+.. code-block:: bash
+
+    # Gaussian broadening on a coarse mesh, no symmetry reduction
+    rsutil dos --mesh 4 4 4 --no-tetrahedron --gaussian-smearing 0.05 --no-symmetry
+
+    # Restrict the energy window and use more energy points
+    rsutil dos --mesh 8 8 8 --energy-range -10 10 --num-energies 2000 --electrons 8.0
 
 
 Advanced Band Structure Features
@@ -338,6 +441,76 @@ Option                             Values                                       
 ``--export-kpath``                 filename                                      Export k-path to file for reproducibility
 =================================  ============================================  ================================================================
 
+Band-Related Properties
+-----------------------
+
+Further analyses are switched on with flags of ``rsutil bands``.
+
+**Altermagnetism**
+
+====================================  ============================================================
+Option                                Description
+====================================  ============================================================
+``--altermagnetic``                   Analyse spin splitting without net magnetization
+``--mag-threshold X``                 Magnetization threshold for detection (default: 0.1)
+``--plot-splitting``                  Plot the k-space spin-splitting map
+``--plot-character``                  Plot altermagnetic character (magnetization against
+                                      splitting)
+``--plot-bands``                      Plot the band structure (with ``--altermagnetic`` or
+                                      ``--berry``)
+====================================  ============================================================
+
+**Berry curvature and topology** (``--berry``)
+
+====================================  ============================================================
+Option                                Description
+====================================  ============================================================
+``--berry``                           Compute Berry curvature and topological properties
+``--chern-bands I [I ...]``           Band indices for the Chern number
+``--chern-tol X``                     Chern number quantization tolerance (default: 0.1)
+``--ahc``                             Anomalous Hall conductivity of the first 5 bands
+``--orbital-mag``                     Orbital magnetization of the first 5 bands
+``--plot-berry BAND``                 Plot the Berry curvature of one band
+``--plot-chern``                      Plot a histogram of Chern numbers
+====================================  ============================================================
+
+``--fermi-energy`` and ``--temperature`` (see above) apply here.
+
+**Spin texture** (``--spin-texture``)
+
+====================================  ============================================================
+Option                                Description
+====================================  ============================================================
+``--spin-texture``                    Compute and plot the spin texture
+``--spin-band N``                     Band index to analyse
+``--spin-plane``                      ``xy`` (default), ``xz`` or ``yz``: k-space plane of the plot
+``--spin-component``                  ``x``, ``y``, ``z`` (default) or ``magnitude``: colour by
+``--rashba-analysis``                 Extract Rashba/Dresselhaus parameters
+``--plot-spin-fermi``                 Plot a 3D Fermi surface with spin texture
+====================================  ============================================================
+
+**Fat bands**
+
+====================================  ============================================================
+Option                                Description
+====================================  ============================================================
+``--fat-bands``                       Plot fat bands showing orbital/spin projections
+``--fat-type``                        ``linewidth``, ``color`` or ``spin`` (default: ``spin``)
+``--fat-orbitals I [I ...]``          Orbital indices to project on
+``--fat-orbital-groups JSON``         Orbital groups as JSON, for example
+                                      ``'{"s":[0,9],"p":[1,2,3,10,11,12]}'``
+``--fat-scale X``                     Linewidth scale factor (default: 5.0)
+====================================  ============================================================
+
+.. code-block:: bash
+
+    rsutil bands --altermagnetic --nk 100 --plot-splitting --plot-bands
+    rsutil bands --berry --nk 150 --ahc --orbital-mag --plot-chern
+    rsutil bands --berry --nk 150 --chern-bands 0 1 2 --plot-berry 0
+    rsutil bands --spin-texture --spin-band 4 --spin-plane xy --spin-component z
+    rsutil bands --fat-bands --fat-type color \
+                 --fat-orbital-groups '{"s":[0,9],"d":[4,5,6,7,8]}'
+
 CIF conversion
 --------------
 
@@ -363,12 +536,17 @@ current directory and then runs the normal validated setup.
 
 **Flags:**
 
+- ``setup cif CIF [-o DIR]``: the CIF file is a positional argument; ``-o`` /
+  ``--output`` is the directory for the two files (default: current directory).
+  ``setup bulk --cif FILE`` always writes into the current directory.
 - ``--cell {primitive,conventional}``: centred cells are reduced to the standard
   primitive cell by default, as ``cif2cell`` does; ``conventional`` keeps the CIF cell.
 - ``--ct``: neighbour cutoff in Å. By default it is chosen so that every atom has at
-  least ``--ct-neighbors`` atoms (itself included, default 15) within it.
+  least ``--ct-neighbors`` atoms (itself included, default 15, as for bcc; use
+  19 for fcc) within it.
 - ``--r2``, ``--rc``, ``--alat``, ``--wav``: override ``r2`` (default ``ct**2``),
-  ``rc`` (default 50), ``alat`` (default: conventional cell length, in Å) and ``wav``.
+  ``rc`` (default 50), ``alat`` (default: conventional cell length, in Å) and ``wav``
+  (Wigner-Seitz radius in Å, omitted when not given).
 - ``--template input.nml``: reuse the non-structural namelist groups of an existing input.
 - ``--supercell N1 N2 N3`` (``setup cif`` only): ordered supercell. With
   ``setup bulk --cif`` use setup's own ``--supercell``.
@@ -376,7 +554,7 @@ current directory and then runs the normal validated setup.
   replace existing ``lattice.nml``/``input.nml``.
 
 Every atom of the cell becomes its own RS electronic type. Partially occupied
-(disordered) CIFs are rejected. See :doc:`HT_CIF` for the conventions, the
+(disordered) CIFs are rejected. See :doc:`cif_conversion` for the conventions, the
 cutoff rule, and the cif2cell comparison.
 
 Lattice Processing
@@ -413,6 +591,13 @@ remain as compatibility shortcuts for this command.
 - ``--sqs-shells``: Number of pair-distance shells in the SQS objective.
 - ``--sqs-steps``: Number of MC swap steps for SQS optimization.
 - ``--sqs-seed``: Integer seed for reproducible SQS optimization.
+- ``--verbose``, ``-v``: Show detailed progress while processing.
+- ``--json-report PATH``: Write a versioned machine-readable setup report to ``PATH``.
+- ``--cif FILE``: Convert a CIF into ``lattice.nml``/``input.nml`` in the current
+  directory first (see `CIF conversion`_). ``--ct``, ``--ct-neighbors``,
+  ``--r2``, ``--rc``, ``--alat``, ``--wav``, ``--cell``, ``--template`` and
+  ``--overwrite-source`` then apply as described there; they have no effect
+  without ``--cif``.
 
 Generated ``input_new.nml`` uses ``strux_backend = 'strux_lib'`` in its
 ``&lattice`` namelist unless the input specifies a backend explicitly.
@@ -456,6 +641,23 @@ Generated ``input_new.nml`` uses ``strux_backend = 'strux_lib'`` in its
     rsutil setup bulk --supercell 2 2 2 --sqs "Fe=0.5,Ni=0.3,Co=0.2" \
            --sqs-shells 3 --sqs-steps 5000 --sqs-seed 1234
 
+Defaults and value ranges: ``--cluster periodic``, ``--min_empty_radius 1.2``,
+``--max_empty_radius 2.5``, ``--lmx 2``, ``--rec-method block``,
+``--lattice-dist 0``, ``--basis-dist 0``, ``--alat-scale 1``, ``--sqs-shells 3``,
+``--sqs-steps 5000``. ``--seed`` and ``--sqs-seed`` default to a random seed.
+The same options are accepted by the legacy ``rsutil -S`` form (see
+`Legacy flags`_).
+
+SQS notes
+~~~~~~~~~
+
+- ``--sqs`` requires ``--supercell``.
+- Fractions are normalized internally if they do not sum to 1.
+- Integer site counts are chosen to match the requested fractions as closely as
+  possible for the given supercell size.
+- Distortions and scaling can be combined with SQS and are applied after the
+  SQS assignment.
+
 Supercell Notes
 ~~~~~~~~~~~~~~~
 
@@ -480,6 +682,10 @@ Supercell Notes
   - ``a3 || cross(a1,a2)``, sign chosen so ``a3·z >= 0``.
 - In setup output, 2D mode enforces ``b3=F`` and ``n3=1`` in ``input_new.nml``.
 - ``--z-iso-factor`` is only valid together with ``--2d``.
+- Surface-layer counting for isotropic mode uses a small z-tolerance; strongly
+  rumpled surfaces may need manual verification.
+- This is a practical ASA setup heuristic, not a full electrostatic vacuum
+  convergence protocol; verify the sensitivity for production runs.
 
 Recursion Control Notes
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -488,14 +694,14 @@ Recursion Control Notes
 - ``--rec-steps`` maps to ``lld`` in the ``&control`` namelist.
 - Defaults:
   - method: ``block``
-  - steps: ``20``
+  - steps: ``21``
 - Special default:
   - if ``--rec-method chebyshev`` is selected and ``--rec-steps`` is omitted, steps default to ``200``.
 
 Setup Safety Workflow
 ~~~~~~~~~~~~~~~~~~~~~
 
-For robust setup runs, prefer:
+See :doc:`setup_safety` for the full description. For robust setup runs, prefer:
 
 .. code-block:: bash
 
@@ -554,6 +760,19 @@ values are in Ry. By default, ``--fermi`` is read from ``&energy fermi`` in
 ``FOLDER/input.nml``; supplying ``--fermi VALUE`` overrides it. In an
 interactive overlay plot, click a legend entry to hide or show that DOS
 file's curves. This interaction is unavailable in saved images.
+
+**Options** of ``rsutil viz dos [FOLDER]`` (``FOLDER`` defaults to ``.``):
+
+- ``--no-spin``: plot the non-spin-polarized DOS (``totaldos.out``).
+- ``-s``, ``--species NAME [NAME ...]``: plot only these species (default: all).
+- ``--no-system``: skip the full-system DOS; ``--no-species``: skip the species DOS.
+- ``--layout {stack,overlay}``: one panel per curve set, or everything in one
+  axes (default ``overlay``).
+- ``--fermi E``: Fermi energy in Ry (default: ``&energy fermi`` of ``input.nml``).
+- ``--xlim MIN MAX``, ``--ylim MIN MAX``: axis limits; ``--xlabel TEXT``: x label.
+- ``--smooth N``: moving-average window in points.
+- ``--fill`` / ``--no-fill``: fill under the curves (default: fill).
+- ``-o``, ``--output FILE``: save the figure instead of showing it; ``--dpi N``.
 
 **DOS plotting examples:**
 
@@ -723,7 +942,7 @@ Campaign monitoring
 ~~~~~~~~~~~~~~~~~~~
 
 ``rsutil viz campaign VIEW`` turns the filesystem evidence of a campaign
-(see :doc:`campaign_submodule`) into one figure per view. Each view takes
+(see :doc:`api/campaign`) into one figure per view. Each view takes
 ``--output`` (default ``campaign_<view>.png`` beside the index or stage) and
 ``--dpi``.
 
@@ -760,8 +979,10 @@ caveat above.
 Structure viewers
 ~~~~~~~~~~~~~~~~~
 
-The older flags remain supported for compatibility. Both structure viewers
-require the ``visualization`` extra; DOS plotting requires the ``bands`` extra.
+``rsutil viz lattice [FOLDER]`` and ``rsutil viz clust [FOLDER]`` (``FOLDER``
+defaults to ``.``) open the interactive viewers. The older flags below remain
+supported. Both structure viewers require the ``visualization`` extra; DOS
+plotting requires the ``bands`` extra.
 
 **Flags:**
 
@@ -818,6 +1039,13 @@ The ``--exchange`` flag creates exchange interaction input files (J_ij) for spin
   of an atom in one ``Atom_<n>`` directory. Pairs are sliced in neighbor order, so the slices
   together contain exactly the pairs of the unsliced job. Remove or ignore any earlier
   ``Atom_<n>`` directory when switching layouts.
+- ``--magnetic-reference {unknown,collinear_fm,afm,ferrimagnetic,noncollinear,magnetic_space_group}``:
+  magnetic context used for symmetry reduction (default ``collinear_fm``;
+  ``unknown`` when the input is noncollinear).
+- ``--magnetic-axis X Y Z``: global magnetization axis for the collinear-FM SOC
+  reduction (default ``0 0 1``).
+- ``--force-legacy-collision``: allow replacing an existing unmarked legacy
+  ``Atom_*`` directory (without it, such a directory is never overwritten).
 - ``--data``: Directory for input files (default: current directory).
 - ``--rij-out``: Path to write R_ij neighbor mappings (optional). Use with ``--exchange``.
 - ``--rij-format``: Format for R_ij output; supported values: ``json`` (machine readable) and
@@ -845,6 +1073,22 @@ The ``--exchange`` flag creates exchange interaction input files (J_ij) for spin
     # Disable reduction for validation
     rsutil --exchange --cutoff 3.0 --unique --full-pairs
 
+
+Exchange result export (``exchange``)
+-------------------------------------
+
+``rsutil exchange export-text RESULT`` writes a structured ``ExchangeSet`` JSON
+result (see :doc:`exchange_results`) as deterministic tab-separated text.
+
+- ``RESULT`` (positional): structured exchange-result JSON.
+- ``--output FILE``: output path (default: standard output).
+- ``--dmi``: include the DMI columns even when no DMI record is populated.
+- ``--tensor``: include the anisotropic A-tensor columns even when no tensor is
+  populated.
+
+.. code-block:: bash
+
+    rsutil exchange export-text collected/exchange.json --output exchange.tsv --dmi
 
 Export to UppASD
 ----------------
@@ -933,28 +1177,30 @@ High-throughput campaigns
 
 The ``campaign`` command group prepares deterministic, setup-owned run trees
 for review and external execution.  It is independent of the legacy ``-S``
-and ``-J`` flags and does not submit jobs or query Slurm.
+and ``-J`` flags and does not submit jobs or query Slurm.  The specification
+format, status semantics and Slurm resource model are described in
+:doc:`campaigns`; the support boundaries in :doc:`support_matrix`.
 
 .. code-block:: bash
 
     # Validate without touching the destination
-    rsutil campaign validate examples/campaigns/ht18_pilot.json
+    rsutil campaign validate examples/campaigns/pilot.json
 
     # Materialize isolated setup runs and manifests
-    rsutil campaign create examples/campaigns/ht18_pilot.json \
-        --destination ht18-runs
+    rsutil campaign create examples/campaigns/pilot.json \
+        --destination campaign-runs
 
     # Render, but do not submit, a site-specific array helper
-    rsutil campaign render-slurm ht18-runs/campaign_index.json \
+    rsutil campaign render-slurm campaign-runs/campaign_index.json \
         --executable /opt/rs-lmto/bin/rs-lmto \
         --launcher 'srun --exclusive' \
         --partition compute --account project --time 02:00:00 \
         --resource cpus_per_task=8 --env-preamble 'module load gcc'
 
     # Inspect local evidence and collect structured results
-    rsutil campaign status ht18-runs
-    rsutil campaign collect ht18-runs \
-        --csv ht18-runs/results.csv --jsonl ht18-runs/results.jsonl
+    rsutil campaign status campaign-runs
+    rsutil campaign collect campaign-runs \
+        --csv campaign-runs/results.csv --jsonl campaign-runs/results.jsonl
 
 The generated ``campaign_index.json``, ``run_manifest.json``,
 ``slurm_run_list.tsv``, ``submit_array.sbatch``, ``rsutil_execution.json``,
@@ -964,16 +1210,191 @@ keeps execution, parser/output validity, and scientific convergence separate;
 full parsed models in JSON sidecars and records per-entry errors without
 stopping the campaign.
 
+**campaign validate SPEC**
+
+Validates a campaign specification (JSON; YAML when PyYAML is installed)
+without writing anything.
+
+**campaign create SPEC**
+
+Generates one setup run directory per entry plus ``campaign_index.json``.
+Jobs are not executed.
+
+- ``--destination DIR``: campaign output directory (default: the destination in
+  the specification, else ``<name>-campaign``).
+- ``--collision-policy {reuse_if_identical,error}``: existing identical runs are
+  reused (``reuse_if_identical``) or treated as an error (``error``).
+  Incompatible existing runs always fail.
+
+**campaign scaffold SOURCE_ROOT**
+
+Builds a specification from RS-LMTO source bundles: every ``input.nml`` /
+``lattice.nml`` pair found recursively below ``SOURCE_ROOT`` becomes an entry.
+
+- ``--name NAME`` (required): campaign name.
+- ``--output FILE`` (required): path of the campaign JSON to write.
+- ``--include GLOB`` / ``--exclude GLOB``: keep or drop sources whose alias or
+  relative path matches (repeatable).
+- ``--dry-run``: discover and validate without writing the JSON.
+- ``--overwrite``: replace an existing campaign JSON.
+
+.. code-block:: bash
+
+    rsutil campaign scaffold sources/ --name my-campaign --output my-campaign.json \
+        --include 'Fe*' --dry-run
+
+**campaign render-slurm INDEX** (alias ``render``)
+
+Renders a Slurm array script and a stable run list; nothing is submitted.
+``INDEX`` is the campaign directory or its ``campaign_index.json``.
+
+====================================  ============================================================
+Option                                Description
+====================================  ============================================================
+``--executable CMD``                  Calculation executable or shell-word command (required)
+``--launcher CMD``                    Launcher, for example ``'srun --exclusive'``
+``--argument ARG``                    Static argument for the executable (repeatable)
+``--output-dir DIR``                  Directory for the rendered files (default: campaign root)
+``--job-name NAME``                   Slurm job name (default: campaign name)
+``--partition NAME``                  Slurm partition
+``--account NAME``                    Slurm account
+``--time LIMIT``                      Wall-time limit, for example ``02:00:00``
+``--resource KEY=VALUE``              Additional ``#SBATCH`` resource (repeatable)
+``--cpus-per-task N``                 ``#SBATCH`` CPUs per task
+``--mem``, ``--memory SIZE``          ``#SBATCH`` memory request
+``--gpus N``                          ``#SBATCH`` GPU request
+``--nodes N``                         ``#SBATCH`` node count
+``--ntasks N``                        ``#SBATCH`` task count
+``--resource-aware``                  One Slurm array and run list per effective resource class
+``--env-preamble``,                   Shell line run before the executable, for example
+``--environment-preamble LINE``       ``'module load gcc'`` (repeatable)
+====================================  ============================================================
+
+Entry-level Slurm resources in the specification are optional operational
+metadata.  When overrides are present, rendering groups entries into
+homogeneous resource classes and writes ``resource_plan.json`` plus
+``submit_all.sh``; ``--resource-aware`` requests that layout explicitly.
+Resource allocation is operational policy, not scientific calculation
+identity.
+
+**campaign status INDEX**
+
+Classifies every entry from local filesystem evidence (no Slurm query).
+
+- ``--json``: print the machine-readable status report.
+- ``--output FILE``: also write the machine-readable report to ``FILE``.
+
+**campaign collect INDEX**
+
+Parses and aggregates results.
+
+- ``--output FILE``: aggregate JSON (default: ``campaign_results.json`` in the
+  campaign root).
+- ``--sidecar-dir DIR``: directory for the structured result sidecars (default:
+  ``collected``).
+- ``--csv FILE``: optional scalar summary CSV.
+- ``--jsonl FILE``: optional per-entry JSONL summary.
+
+Exchange stage (``campaign exchange``)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Exchange is a separate, explicit second stage.  Inspect convergence first: by
+default only successfully executed, parse-valid, explicitly converged parents
+are eligible, and full pairs are the conservative starting policy.  Each stage
+has its own persistent manifest and artifacts.  RS-utils does not implement an
+automatic SCF-to-exchange pipeline or retry engine.  See :doc:`exchange_jobs`.
+
+.. code-block:: bash
+
+    rsutil campaign exchange prepare campaign-runs/campaign_index.json \
+        --destination campaign-runs/exchange-stage --cutoff 3.0 --full-pairs
+    rsutil campaign exchange render-slurm campaign-runs/exchange-stage/<stage-id> \
+        --executable /path/to/rs-lmto-exchange \
+        --launcher 'srun --exclusive' --time 02:00:00 \
+        --resource cpus_per_task=8
+    cd campaign-runs/exchange-stage/<stage-id> && sbatch exchange_submit_array.sbatch && cd ../../..
+    rsutil campaign exchange status campaign-runs/exchange-stage/<stage-id>
+    rsutil campaign exchange collect campaign-runs/exchange-stage/<stage-id>
+
+**campaign exchange prepare CAMPAIGN**
+
+Generates exchange ``Atom_*`` jobs from eligible parent runs.  ``CAMPAIGN`` is the
+parent campaign directory or ``campaign_index.json``.
+
+- ``--cutoff X``: pair cutoff in lattice units (default 1.0).
+- ``--full-pairs`` (default) / ``--unique``: complete conservative pair set, or
+  explicitly supported symmetry reduction (mutually exclusive).  Use
+  ``--unique`` only with an explicitly supported magnetic context.
+- ``--shell-width X``: legacy shell metadata (default 0.1; does not define
+  equivalence).
+- ``--max-pairs-per-job N`` (alias ``--max-pairs``): split each atom's pairs into
+  jobs of at most ``N`` pairs; ``0`` (default) keeps one job per atom.
+- ``--soc``: request SOC; must agree with the parent input.
+- ``--magnetic-reference {unknown,collinear_fm,afm,ferrimagnetic,noncollinear,magnetic_space_group}``:
+  default ``collinear_fm`` (``unknown`` for noncollinear parents).
+- ``--magnetic-axis X Y Z``: magnetization axis for the collinear-FM SOC
+  reduction (default ``0 0 1``).
+- ``--destination DIR``: stage directory (default: ``exchange-stage`` under the
+  parent campaign).
+
+**campaign exchange render-slurm STAGE** (alias ``render``)
+
+Renders a Slurm array for the exchange jobs.  ``STAGE`` is the stage directory or
+manifest.  Options are those of ``campaign render-slurm`` (``--executable``
+required, ``--launcher``, ``--argument``, ``--output-dir`` defaulting to the stage
+root, ``--job-name``, ``--partition``, ``--account``, ``--time``, ``--resource``,
+``--cpus-per-task``, ``--mem``/``--memory``, ``--gpus``, ``--nodes``, ``--ntasks``,
+``--env-preamble``/``--environment-preamble``) except ``--resource-aware``.
+
+**campaign exchange status STAGE**
+
+Classifies exchange jobs from filesystem evidence: ``--json`` prints the
+machine-readable report, ``--output FILE`` also writes it.
+
+**campaign exchange collect STAGE**
+
+Collects canonical exchange results: ``--output FILE`` (default
+``exchange_stage_results.json`` in the stage root) and ``--sidecar-dir DIR``
+(default ``collected``).
+
+
+Legacy flags
+------------
+
+The flag-style commands ``-S``/``--setup`` (same as ``setup bulk``),
+``-J``/``--exchange``, ``-E``/``--export``, ``--lmto47``, ``-L``/``--lattice`` and
+``-C``/``--clust`` remain supported for existing scripts; they are documented in
+the sections above.  :doc:`compatibility` lists which legacy forms and file
+layouts are kept and what you can rely on.  ``--setup`` accepts the same options
+as ``setup bulk`` (except the ``--cif`` family, which belongs to ``setup``).
+
 
 Quick Reference
 ----------------
 
 .. code-block:: bash
 
-    # Show all available options
+    # Help for any command
     rsutil --help
+    rsutil setup bulk --help
 
-    # Typical workflow: setup → exchange → export
-    rsutil setup bulk --empty_spheres
-    rsutil --exchange --unique --cutoff 2.5
-    rsutil --export --jij jijso.out
+    # Setup
+    rsutil setup cif structure.cif -o run              # CIF -> lattice.nml + input.nml
+    rsutil setup bulk [--cif structure.cif] [--validate --summary]
+    rsutil setup surface --bulk bulk_run --output surface_run --hkl 0 0 1
+    rsutil setup impurity --host host_run --xyz impurity.xyz --output imp_run
+
+    # Analysis and plots
+    rsutil bands --lattice lattice.nml --hamiltonian rs2txt.dat --nk 100
+    rsutil dos --mesh 6 6 6 --electrons 16 --moments
+    rsutil viz {dos,exchange,exchange-map,exchange-compare,schematic,scf,campaign,lattice,clust} ...
+
+    # Exchange and export
+    rsutil --exchange --unique --cutoff 2.5            # legacy exchange jobs
+    rsutil exchange export-text result.json            # structured result -> text
+    rsutil --export --jij jijso.out                    # UppASD
+    rsutil --lmto47 --nspin 2 --lmx 3                  # LMTO47 CTRL
+
+    # Campaigns
+    rsutil campaign validate|create|scaffold|render-slurm|status|collect SPEC_OR_INDEX
+    rsutil campaign exchange prepare|render-slurm|status|collect ...
