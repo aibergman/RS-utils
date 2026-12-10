@@ -1,18 +1,12 @@
-
-.. RS-utils documentation master file, created by
-   sphinx-quickstart on Tue Feb 11 14:55:38 2025.
-   You can adapt this file completely to your liking, but it should at least
-   contain the root `toctree` directive.
-
-Welcome to RS-utils's documentation!
-====================================
+RS-utils documentation
+======================
 
 RS-utils is a comprehensive toolkit for RS-LMTO-ASA calculations. It processes lattice and atomic inputs to compute optimal Wigner–Seitz radii and reasonable starting parameters, builds exchange interaction maps for spin dynamics, provides interactive 3D visualization of structures and magnetic moments, and exports results to UppASD for further simulation.
 
 It now includes an advanced pure-Python band structure and DOS workflow with orbital/site/spin projections, gauge fixing for smooth eigenvectors, degenerate band stabilization, Brillouin zone visualization, and high-order quantities like Berry curvature and effective mass.
 
-Getting Started
-===============
+Overview of common commands
+===========================
 
 **RS-LMTO setup workflow:**
 
@@ -60,7 +54,7 @@ Getting Started
 
 .. code-block:: bash
 
-    # Lattice view  
+    # Lattice view
     rsutil --lattice --data .
 
     # Cluster view
@@ -68,50 +62,60 @@ Getting Started
 
 .. toctree::
    :maxdepth: 1
-   :caption: Command-Line Interface:
+   :caption: Getting started
+
+   quickstart
+   support_matrix
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Setting up calculations
+
+   setup_safety
+   cif_conversion
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Command-line reference
 
    cli_section
 
 .. toctree::
    :maxdepth: 1
-   :caption: High-throughput workflows:
+   :caption: Campaigns and Slurm
 
-   HT_QUICKSTART
-   HT_SETUP
-   HT_CIF
-   HT_CAMPAIGNS
-   HT_EXCHANGE_JOBS
-   HT_EXCHANGE_RESULTS
-   HT_EXCHANGE_SYMMETRY
-   HT_TIGHT_BINDING
-   HT_ASE
-   HT_TRANSPORT_DAMPING_FORMATS
-   HT_TESTING
-   HT_COMPATIBILITY_CONTRACT
-   HT_READINESS_REPORT
+   campaigns
+   exchange_jobs
 
 .. toctree::
    :maxdepth: 1
-   :caption: Release:
+   :caption: Results and data formats
 
-   RELEASE_CHECKLIST
+   exchange_results
+   exchange_symmetry
+   tight_binding_data
+   transport_damping_formats
+   file_formats_rslmto
+   file_formats_uppasd
+   ase_interop
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Legacy compatibility
+
+   compatibility
 
 .. toctree::
    :maxdepth: 2
-   :caption: Modules:
+   :caption: Python API reference
 
-   rsutil_module
-   core_submodule
-   setup_submodule
-   cif_submodule
-   campaign_submodule
-   results_submodule
-   ase_module
-   bands_submodule
-   viz_submodule
-   exchange_map_module
-   exchange_submodule
-   export_submodule
+   api/index
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Developer guide
+
+   dev/testing
 
 Indices and tables
 ==================

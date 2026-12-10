@@ -345,11 +345,11 @@ def write_setup_source(
 ) -> ASESetupSource:
     """Write an ASE-derived ``lattice.nml``/``input.nml`` source bundle.
 
-    This is an explicitly experimental convenience path, not an HT-ready
-    automatic LMTO setup policy.  It writes placeholder ``rc``, ``ct``,
+    This is an explicitly experimental convenience path, not an automatic
+    LMTO setup policy.  It writes placeholder ``rc``, ``ct``,
     recursion, and related values; callers must opt in and provide reviewed
     element-potential resources before invoking the legacy kernel.  The
-    supported HT ASE contract is :func:`from_ase` / :func:`to_ase`.
+    supported ASE contract is :func:`from_ase` / :func:`to_ase`.
     """
 
     if not experimental:

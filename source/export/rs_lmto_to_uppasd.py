@@ -344,7 +344,7 @@ def write_inpsd_dat(out_dir: str, simid: str = "rs_export", ncell: Tuple[int, in
                     exchange: str = "./jfile", dm: Optional[str] = None) -> str:
     """Write the main `inpsd.dat` file referencing the external files.
 
-    This follows the example structure in UppASD_format.md.
+    This follows the example structure in docs/file_formats_uppasd.md.
     """
     path = os.path.join(out_dir, "inpsd.dat")
     with open(path, "w", encoding="utf-8") as fh:

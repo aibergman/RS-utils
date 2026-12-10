@@ -1,7 +1,7 @@
 """Lightweight Slurm, status, and result-collection helpers for campaigns.
 
 The functions in this module deliberately operate on the relocatable
-``campaign_index.json`` produced by HT-16.  They render ordinary shell/Slurm
+``campaign_index.json`` written by campaign creation.  They render ordinary shell/Slurm
 artifacts and inspect files; they do not submit jobs, query Slurm, retry work,
 or model dependencies.
 """
