@@ -161,6 +161,7 @@ class ExchangeJobSpec:
     soc_source: str = "unknown"
     symmetry_reduction_applied: bool = False
     symmetry_reduction_reason: str = ""
+    symmetry_orbits: Mapping[PairKey, tuple[PairKey, ...]] | None = None
     chunk_index: int = 0
     chunk_count: int = 1
     chunk_label: str = ""
@@ -252,6 +253,7 @@ def construct_exchange_jobs(
     soc_source: str = "unknown",
     symmetry_reduction_applied: bool = False,
     symmetry_reduction_reason: str = "",
+    symmetry_orbits: Mapping[PairKey, tuple[PairKey, ...]] | None = None,
     max_pairs_per_job: int = 0,
 ) -> tuple[ExchangeJobSpec, ...]:
     """Construct canonical pair-backed jobs while preserving legacy indices.
@@ -328,6 +330,7 @@ def construct_exchange_jobs(
                     soc_source=str(soc_source),
                     symmetry_reduction_applied=bool(symmetry_reduction_applied),
                     symmetry_reduction_reason=str(symmetry_reduction_reason),
+                    symmetry_orbits=symmetry_orbits,
                     chunk_index=chunk_index,
                     chunk_count=len(bounds),
                     chunk_label=label,
@@ -365,6 +368,20 @@ def _spec_payload(job: ExchangeJobSpec) -> dict[str, Any]:
             "cartesian_displacement": list(pair.cartesian_displacement),
             "distance": pair.distance,
             "length_unit": pair.length_unit,
+            "legacy_neighbor_index": (
+                None if pair.cluster_index is None else pair.cluster_index + 1
+            ),
+            "symmetry_multiplicity": len(
+                (job.symmetry_orbits or {}).get(pair.key, (pair.key,))
+            ),
+            "center_multiplicity": sum(
+                member.i == pair.key.i
+                for member in (job.symmetry_orbits or {}).get(pair.key, (pair.key,))
+            ),
+            "symmetry_orbit": [
+                key.to_dict()
+                for key in (job.symmetry_orbits or {}).get(pair.key, (pair.key,))
+            ],
         }
         for pair in job.canonical_pair_records
     ]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 import warnings
 
 from rsutil.core import ExchangePair, PairKey
@@ -17,13 +18,15 @@ from .jobs import (
     required_atom_files_from_input,
     write_exchange_jobs,
 )
-from .neighbors import discover_neighbors
-from .pairs import legacy_displacement_mapping
+from .neighbors import discover_default_neighbors, discover_neighbors
+from .pairs import legacy_displacement_mapping, map_cluster_neighbor
 from .reference import ReferenceCalculation, read_reference_calculation
 from .symmetry import (
     MAGNETIC_REFERENCE_COLLINEAR_FM,
     MAGNETIC_REFERENCE_UNKNOWN,
     MagneticSymmetryContext,
+    periodic_symmetry_operations,
+    reduce_pair_keys_with_orbits,
 )
 from .writer import write_Rij_mappings
 
@@ -40,6 +43,28 @@ class ExchangePlan:
     @property
     def pair_keys(self) -> tuple[PairKey, ...]:
         return tuple(pair.key for pair in self.pairs)
+
+
+def _add_onsite_neighbors(cluster, neighbors):
+    """Append each recursion center itself as an explicit zero-distance pair."""
+
+    result = {center: list(entries) for center, entries in neighbors.items()}
+    for center_index, entries in result.items():
+        center = cluster[center_index]
+        if any(
+            int(getattr(entry, "index", -1)) == center_index
+            and float(getattr(entry, "nn_distance", -1.0)) <= 1e-10
+            for entry in entries
+        ):
+            continue
+        entries.append(SimpleNamespace(
+            coords=[float(value) for value in center.coords],
+            species_string=center.species_string,
+            index=center_index,
+            nn_distance=0.0,
+        ))
+        entries.sort(key=lambda entry: float(getattr(entry, "nn_distance", 0.0)))
+    return result
 
 
 @dataclass(frozen=True)
@@ -225,6 +250,7 @@ class ExchangeService:
         shell_width: float = 0.1,
         soc: bool | None = None,
         full_pairs: bool = False,
+        include_onsite: bool = False,
         magnetic_axis: tuple[float, float, float] | None = None,
         magnetic_context: MagneticSymmetryContext | None = None,
         magnetic_reference: str | None = None,
@@ -283,6 +309,39 @@ class ExchangeService:
             full_pairs=full_pairs,
             verbose=verbose,
         )
+        if include_onsite:
+            neighbors = _add_onsite_neighbors(reference.cluster, neighbors)
+        symmetry_orbits = {}
+        if reduction_applied:
+            full_neighbors = discover_default_neighbors(
+                reference.cluster, reference.recursion_sites, cutoff=cutoff
+            )
+            if include_onsite:
+                full_neighbors = _add_onsite_neighbors(reference.cluster, full_neighbors)
+            available_keys = []
+            for center_index, entries in full_neighbors.items():
+                for neighbor in entries:
+                    available_keys.append(
+                        map_cluster_neighbor(
+                            reference.canonical_structure,
+                            reference.cluster,
+                            center_index,
+                            neighbor,
+                            center_site_index=reference.recursion_sites[center_index] - 1,
+                        ).key
+                    )
+            operations = periodic_symmetry_operations(
+                reference.structure,
+                reference.analyzer,
+                magnetic_context=resolved_context,
+                site_identities=tuple(
+                    (site.element, site.rs_label, site.rs_type_index)
+                    for site in reference.canonical_structure.sites
+                ),
+            )
+            symmetry_orbits = reduce_pair_keys_with_orbits(
+                available_keys, operations
+            ).orbits
         jobs = construct_exchange_jobs(
             reference.input_nml,
             reference.cluster,
@@ -311,6 +370,7 @@ class ExchangeService:
             ),
             symmetry_reduction_applied=reduction_applied,
             symmetry_reduction_reason=reduction_reason,
+            symmetry_orbits=symmetry_orbits,
             max_pairs_per_job=max_pairs_per_job,
         )
         return ExchangePlan(
@@ -328,6 +388,7 @@ class ExchangeService:
         shell_width: float = 0.1,
         soc: bool | None = None,
         full_pairs: bool = False,
+        include_onsite: bool = False,
         magnetic_axis: tuple[float, float, float] | None = None,
         magnetic_context: MagneticSymmetryContext | None = None,
         magnetic_reference: str | None = None,
@@ -350,6 +411,7 @@ class ExchangeService:
             shell_width=shell_width,
             soc=soc,
             full_pairs=full_pairs,
+            include_onsite=include_onsite,
             magnetic_axis=magnetic_axis,
             magnetic_context=magnetic_context,
             magnetic_reference=magnetic_reference,
