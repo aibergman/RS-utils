@@ -181,8 +181,14 @@ def run_fake_job(
     finished: bool = True,
     return_code: int = 0,
     drop_last_pair: bool = False,
+    scf_diffs: Sequence[float] | None = None,
 ) -> Path:
     job_dir = stage_path(root, job["path"])
+    if scf_diffs is None:
+        scf_diffs = (1.0e-6, 4.0e-9) if converged else (1.0e-6, 3.0e-8, 2.0e-8)
+    log = [f"[self.f90:2238] <info> Not converged! Diff= {value:12.10f}" for value in scf_diffs[:-1]]
+    log.append(f"[self.f90:2226] <info> {'Converged!' if converged else 'Not converged! Diff= '}{scf_diffs[-1]:12.10f}")
+    (job_dir / "rslmto.log").write_text("\n".join(log) + "\n")
     stage_id = manifest["stage_id"]
     mode = job.get("slc_mode", "none")
     conv = "T" if converged else "F"
@@ -255,7 +261,7 @@ def run_fake_job(
         (job_dir / "cluster_map.out").write_text("\n".join(rows) + "\n")
         for item in family["inclu"]:
             (job_dir / f"{item['label']}_out.nml").write_text((job_dir / f"{item['label']}.nml").read_text())
-    report = [" Spin moment of atom 1: 2.200000", "slc_mode " + mode + " parameters_frozen F local_strux site nmax 609"]
+    report = [" Spin moment of atom 1: 2.200000", f"Total RMS Diff: {scf_diffs[-1]:10.6f}", "slc_mode " + mode + " parameters_frozen F local_strux site nmax 609"]
     if finished:
         report.append(f"rslmto finished: status=ok slc_mode={mode} converged={conv if job['phase'] != 'displaced' or mode == 'eca' else 'n/a'}")
     (job_dir / "report.out").write_text("\n".join(report) + "\n")
@@ -263,11 +269,13 @@ def run_fake_job(
     return job_dir
 
 
-def run_phase(stage: Path, phase: str, model: TensorModel, crystal: SLCCrystal, **kwargs: Any) -> int:
+def run_phase(stage: Path, phase: str, model: TensorModel, crystal: SLCCrystal, *, rerun: bool = False, **kwargs: Any) -> int:
     manifest, root = load_stage(stage)
     count = 0
     for job in manifest["jobs"]:
-        if job["phase"] == phase and job["state"] == "materialized" and not (stage_path(root, job["path"]) / "report.out").exists():
+        if job["phase"] != phase or job["state"] != "materialized":
+            continue
+        if rerun or not (stage_path(root, job["path"]) / "report.out").exists():
             run_fake_job(root, manifest, job, model, crystal=crystal, **kwargs)
             count += 1
     return count

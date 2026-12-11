@@ -278,11 +278,11 @@ class SLCTensor:
         """Collect a finished SLC stage into an unfolded tensor.
 
         ``accept_not_converged`` also uses runs whose SCF ended ``converged=F``
-        (valid outputs); they are listed in ``diagnostics["accepted_not_converged"]``.
+        (valid outputs, residual small and not diverging, see ``parser.scf_acceptance``); they are listed in ``diagnostics["accepted_not_converged"]``.
         """
 
         from .config import SLCConfig
-        from .parser import collect_measurements, load_stage
+        from .parser import collect_measurements, is_usable, load_stage
 
         manifest, root = load_stage(stage)
         config = SLCConfig.from_dict(manifest["config"])
@@ -298,7 +298,7 @@ class SLCTensor:
         if plan.counts() != symmetry["counts"]:
             raise SLCIncompleteError("the symmetry plan rebuilt from the stage differs from the stored one")
         series, statuses = collect_measurements(stage, accept_not_converged=accept_not_converged)
-        accepted = [item.job_id for item in statuses if accept_not_converged and item.state == "not_converged"]
+        accepted = [item.job_id for item in statuses if item.state == "not_converged" and is_usable(item, accept_not_converged)]
         pending = [
             item for item in statuses
             if item.phase in ("reference", "displaced") and not item.converged and item.job_id not in accepted

@@ -47,7 +47,7 @@ from .parser import (
     SLC_MANIFEST_FILENAME,
     SLC_STAGE_SCHEMA,
     STATE_CONVERGED,
-    STATE_NOT_CONVERGED,
+    is_usable,
     load_stage,
     read_fermi,
     stage_path,
@@ -876,7 +876,8 @@ def advance_slc_stage(
     Returns the ids of newly materialized jobs.  Displaced jobs only ever copy
     the converged reference of their own (axis, k) family.  With
     ``accept_not_converged`` a parent whose outputs are valid but whose SCF
-    ended ``converged=F`` is accepted too; the acceptance is recorded in the
+    ended ``converged=F`` is accepted too, provided its residual history passes
+    ``parser.scf_acceptance`` (small and not diverging); the acceptance is recorded in the
     child job (``accepted_parents``) and therefore in the manifest.
     """
 
@@ -890,8 +891,7 @@ def advance_slc_stage(
         for job in manifest["jobs"]:
             if job["phase"] != phase or job["state"] != "planned":
                 continue
-            allowed = (STATE_CONVERGED, STATE_NOT_CONVERGED) if accept_not_converged else (STATE_CONVERGED,)
-            ready = all(parent in status and status[parent].state in allowed for parent in job["parents"])
+            ready = all(parent in status and is_usable(status[parent], accept_not_converged) for parent in job["parents"])
             if not ready:
                 continue
             accepted = {parent: status[parent].state for parent in job["parents"] if status[parent].state != STATE_CONVERGED}

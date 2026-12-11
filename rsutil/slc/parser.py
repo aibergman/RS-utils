@@ -24,6 +24,7 @@ Job states (design §1.4): ``missing``, ``running``, ``failed``,
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,6 +68,17 @@ _FINISHED_RE = re.compile(
     r"^\s*rslmto finished:\s*status=(?P<status>\S+)\s+slc_mode=(?P<mode>\S+)\s+converged=(?P<conv>\S+)\s*$"
 )
 _FERMI_LOG_RE = re.compile(r"Free Fermi energy:\s*([-+]?\d+\.\d+(?:[eEdD][-+]?\d+)?)")
+_SCF_DIFF_RE = re.compile(r"(?:Not converged! Diff=|Converged!)\s*([-+]?\d*\.\d+(?:[eEdD][-+]?\d+)?)")
+_RMS_DIFF_RE = re.compile(r"^\s*Total RMS Diff:\s*(\S+)", re.MULTILINE)
+
+#: Gate for ``accept_not_converged``: a run whose SCF ended ``converged=F`` is only
+#: usable when its last mixing residual is at most ``ACCEPT_MAX_SCF_DIFF`` and at most
+#: ``ACCEPT_MAX_SCF_GROWTH`` times the smallest residual along the run (a run that
+#: approached self-consistency and then diverged is refused, however small its
+#: residual still is).
+ACCEPT_MAX_SCF_DIFF = 1.0e-6
+ACCEPT_MAX_SCF_GROWTH = 10.0
+SCF_LOG_FILENAME = "rslmto.log"
 
 
 class SLCParseError(ValueError):
@@ -415,6 +427,71 @@ def _check_exchange_outputs(
     return problems, details
 
 
+def parse_scf_history(job_dir: str | Path) -> dict[str, Any] | None:
+    """SCF mixing residuals of a run: per-step ``Diff`` values from the captured
+    stdout (``rslmto.log``) and the final ``Total RMS Diff`` of ``report.out``.
+
+    Returns ``None`` when neither is available.
+    """
+
+    job_dir = Path(job_dir)
+    diffs: list[float] = []
+    log = job_dir / SCF_LOG_FILENAME
+    if log.is_file():
+        text = log.read_text(encoding="utf-8", errors="replace")
+        diffs = [float(value.replace("D", "E").replace("d", "e")) for value in _SCF_DIFF_RE.findall(text)]
+    final_rms = None
+    report = job_dir / "report.out"
+    if report.is_file():
+        found = _RMS_DIFF_RE.findall(report.read_text(encoding="utf-8", errors="replace"))
+        if found:
+            try:
+                final_rms = float(found[-1].replace("D", "E"))
+            except ValueError:
+                final_rms = float("nan")
+    if not diffs and final_rms is None:
+        return None
+    final = diffs[-1] if diffs else float(final_rms)  # type: ignore[arg-type]
+    minimum = min(diffs) if diffs else final
+    growth = final / minimum if minimum > 0 else (1.0 if final == minimum else float("inf"))
+    return {
+        "steps": len(diffs),
+        "final_diff": final,
+        "min_diff": minimum,
+        "growth": growth,
+        "final_rms": final_rms,
+    }
+
+
+def scf_acceptance(scf: Mapping[str, Any] | None) -> tuple[bool, str]:
+    """Whether a ``converged=F`` run may be accepted (see ``ACCEPT_MAX_SCF_DIFF``)."""
+
+    if scf is None:
+        return False, "SCF residual history unavailable (no rslmto.log Diff lines, no 'Total RMS Diff')"
+    final = float(scf["final_diff"])
+    if not math.isfinite(final) or final > ACCEPT_MAX_SCF_DIFF:
+        return False, f"final SCF residual {final:.3e} exceeds {ACCEPT_MAX_SCF_DIFF:.1e}"
+    if not math.isfinite(float(scf["growth"])) or float(scf["growth"]) > ACCEPT_MAX_SCF_GROWTH:
+        return False, (
+            f"SCF residual grew from {float(scf['min_diff']):.3e} to {final:.3e} "
+            f"(x{float(scf['growth']):.1f} > {ACCEPT_MAX_SCF_GROWTH:g}): diverging"
+        )
+    return True, f"final SCF residual {final:.3e}, growth x{float(scf['growth']):.2f}"
+
+
+def is_usable(status: "JobStatus", accept_not_converged: bool = False) -> bool:
+    """``converged``, or (with ``accept_not_converged``) ``not_converged`` with an
+    acceptable SCF residual history."""
+
+    if status.state == STATE_CONVERGED:
+        return True
+    return bool(
+        accept_not_converged
+        and status.state == STATE_NOT_CONVERGED
+        and status.details.get("scf", {}).get("acceptable", False)
+    )
+
+
 def job_status(
     root: Path,
     stage: Mapping[str, Any],
@@ -451,6 +528,13 @@ def job_status(
         return JobStatus(state=STATE_FAILED, execution_status=execution, messages=tuple(messages), details=details, **base)
     if needs_scf:
         scientific = SCIENTIFIC_CONVERGED if report["converged"] else SCIENTIFIC_NOT_CONVERGED
+        scf = parse_scf_history(job_dir)
+        if scf is not None:
+            details["scf"] = scf
+        if scientific == SCIENTIFIC_NOT_CONVERGED:
+            acceptable, reason = scf_acceptance(scf)
+            details.setdefault("scf", {})["acceptable"] = acceptable
+            messages.append(("acceptable if explicitly accepted: " if acceptable else "not acceptable: ") + reason)
     else:
         scientific = SCIENTIFIC_NOT_APPLICABLE
     try:
@@ -553,8 +637,8 @@ def collect_measurements(
 ) -> tuple[list[DisplacementSeries], list[JobStatus]]:
     """Read every converged reference/displaced run of a stage into series.
 
-    Only ``converged`` jobs enter (and ``not_converged`` ones with valid outputs
-    when ``accept_not_converged``); the full status list is returned so callers
+    Only ``converged`` jobs enter (and, with ``accept_not_converged``,
+    ``not_converged`` ones whose SCF residual passes ``scf_acceptance``); the full status list is returned so callers
     can report missing or failed points.
     """
 
@@ -578,8 +662,7 @@ def collect_measurements(
         candidates = [reference] + sorted(members, key=lambda item: item["u_alat"] * item["sign"])
         for job in candidates:
             status = by_id.get(job["job_id"])
-            usable = (STATE_CONVERGED, STATE_NOT_CONVERGED) if accept_not_converged else (STATE_CONVERGED,)
-            if status is None or status.state not in usable:
+            if status is None or not is_usable(status, accept_not_converged):
                 continue
             parsed = parse_jtens(stage_path(root, job["path"]) / "jtens.out")
             u = 0.0 if job["phase"] == "reference" else float(job["sign"]) * float(job["u_alat"])

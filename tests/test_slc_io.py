@@ -362,3 +362,36 @@ def test_not_converged_parent_blocks_advance_unless_explicitly_accepted(host, tm
         SLCTensor.from_stage(prep.stage_root)
     tensor = SLCTensor.from_stage(prep.stage_root, accept_not_converged=True)
     assert len(tensor.diagnostics["accepted_not_converged"]) == 3
+
+
+def test_diverging_scf_is_never_accepted(host, tmp_path):
+    """bcc Fe ECA with bd217c7: the residual fell to ~1e-5 and then grew to ~5e-3
+    within 40 steps; such runs must not be accepted even when explicitly asked."""
+
+    from rsutil.slc.parser import ACCEPT_MAX_SCF_DIFF, parse_scf_history, scf_acceptance
+    from rsutil.slc.tensor import SLCIncompleteError, SLCTensor
+
+    diverging = (1.6e-4, 2.0e-5, 1.2e-5, 2.2e-4, 5.1e-3)
+    prep = prepare_slc_stage(host, _config(mode="ECA", eca_radius=0.9), tmp_path / "slc")
+    crystal = read_host(host).crystal
+    run_phase(prep.stage_root, "reference", TensorModel(), crystal, converged=False, scf_diffs=diverging)
+    reference = next(item for item in stage_status(prep.stage_root) if item.phase == "reference")
+    assert reference.state == "not_converged" and reference.details["scf"]["acceptable"] is False
+    assert reference.details["scf"]["final_diff"] == pytest.approx(5.1e-3)
+    assert any("exceeds" in message for message in reference.messages)
+    assert advance_slc_stage(prep.stage_root, accept_not_converged=True) == []
+
+    # small but growing residual: refused as diverging; small and settled: accepted
+    ok, reason = scf_acceptance({"final_diff": 5e-7, "min_diff": 1e-9, "growth": 500.0})
+    assert not ok and "diverging" in reason
+    assert scf_acceptance({"final_diff": 2.15e-8, "min_diff": 9.2e-9, "growth": 2.3})[0]
+    assert scf_acceptance(None)[0] is False and ACCEPT_MAX_SCF_DIFF == 1e-6
+
+    # acceptable reference, diverging displaced runs: the tensor refuses them
+    run_phase(prep.stage_root, "reference", TensorModel(), crystal, converged=False, rerun=True)
+    assert len(advance_slc_stage(prep.stage_root, accept_not_converged=True)) == 2
+    run_phase(prep.stage_root, "displaced", TensorModel(), crystal, converged=False, scf_diffs=diverging)
+    with pytest.raises(SLCIncompleteError):
+        SLCTensor.from_stage(prep.stage_root, accept_not_converged=True)
+    job_dir = prep.stage_root / next(item.path for item in stage_status(prep.stage_root) if item.phase == "displaced")
+    assert parse_scf_history(job_dir)["growth"] == pytest.approx(5.1e-3 / 1.2e-5)
