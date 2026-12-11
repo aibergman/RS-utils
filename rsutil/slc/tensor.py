@@ -272,8 +272,14 @@ class SLCTensor:
         return tensor
 
     @classmethod
-    def from_stage(cls, stage: str | Path, *, allow_partial: bool = False) -> "SLCTensor":
-        """Collect a finished SLC stage into an unfolded tensor."""
+    def from_stage(
+        cls, stage: str | Path, *, allow_partial: bool = False, accept_not_converged: bool = False
+    ) -> "SLCTensor":
+        """Collect a finished SLC stage into an unfolded tensor.
+
+        ``accept_not_converged`` also uses runs whose SCF ended ``converged=F``
+        (valid outputs); they are listed in ``diagnostics["accepted_not_converged"]``.
+        """
 
         from .config import SLCConfig
         from .parser import collect_measurements, load_stage
@@ -291,8 +297,12 @@ class SLCTensor:
         )
         if plan.counts() != symmetry["counts"]:
             raise SLCIncompleteError("the symmetry plan rebuilt from the stage differs from the stored one")
-        series, statuses = collect_measurements(stage)
-        pending = [item for item in statuses if item.phase in ("reference", "displaced") and not item.converged]
+        series, statuses = collect_measurements(stage, accept_not_converged=accept_not_converged)
+        accepted = [item.job_id for item in statuses if accept_not_converged and item.state == "not_converged"]
+        pending = [
+            item for item in statuses
+            if item.phase in ("reference", "displaced") and not item.converged and item.job_id not in accepted
+        ]
         if pending and not allow_partial:
             states = sorted({f"{item.phase}:{item.state}" for item in pending})
             raise SLCIncompleteError(f"{len(pending)} reference/displaced jobs are not converged ({', '.join(states)})")
@@ -315,6 +325,8 @@ class SLCTensor:
             one_sided=config.one_sided,
             provenance=provenance,
         )
+        if accepted:
+            tensor.diagnostics["accepted_not_converged"] = accepted
         expected = manifest.get("rslmto_commit_expected")
         if expected and any(not commit.startswith(expected) and not expected.startswith(commit) for commit in commits):
             tensor.diagnostics["commit_mismatch"] = {"expected": expected, "found": commits}

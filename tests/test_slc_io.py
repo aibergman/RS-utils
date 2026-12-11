@@ -342,3 +342,23 @@ def test_nsp2_reuses_a_z_axis_host_without_host_axis_jobs(tmp_path):
 
     with pytest.raises(SLCConfigError):
         _config(rslmto={"lld": 20, "hoh": False, "nsp": 2})  # soc=False needs nsp=1
+
+
+def test_not_converged_parent_blocks_advance_unless_explicitly_accepted(host, tmp_path):
+    prep = prepare_slc_stage(host, _config(mode="ECA", eca_radius=0.9), tmp_path / "slc")
+    crystal = read_host(host).crystal
+    run_phase(prep.stage_root, "reference", TensorModel(), crystal, converged=False)
+    assert advance_slc_stage(prep.stage_root) == []
+    created = advance_slc_stage(prep.stage_root, accept_not_converged=True)
+    manifest, _ = load_stage(prep.stage_root)
+    reference = next(job for job in manifest["jobs"] if job["phase"] == "reference")
+    displaced = [job for job in manifest["jobs"] if job["phase"] == "displaced"]
+    assert len(created) == len(displaced) == 2
+    assert all(job["accepted_parents"] == {reference["job_id"]: "not_converged"} for job in displaced)
+    run_phase(prep.stage_root, "displaced", TensorModel(), crystal, converged=False)
+    from rsutil.slc.tensor import SLCIncompleteError, SLCTensor
+
+    with pytest.raises(SLCIncompleteError):
+        SLCTensor.from_stage(prep.stage_root)
+    tensor = SLCTensor.from_stage(prep.stage_root, accept_not_converged=True)
+    assert len(tensor.diagnostics["accepted_not_converged"]) == 3

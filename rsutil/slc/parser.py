@@ -548,10 +548,13 @@ class DisplacementSeries:
     job_ids: tuple[str, ...]
 
 
-def collect_measurements(stage: str | Path) -> tuple[list[DisplacementSeries], list[JobStatus]]:
+def collect_measurements(
+    stage: str | Path, *, accept_not_converged: bool = False
+) -> tuple[list[DisplacementSeries], list[JobStatus]]:
     """Read every converged reference/displaced run of a stage into series.
 
-    Only ``converged`` jobs enter; the full status list is returned so callers
+    Only ``converged`` jobs enter (and ``not_converged`` ones with valid outputs
+    when ``accept_not_converged``); the full status list is returned so callers
     can report missing or failed points.
     """
 
@@ -575,7 +578,8 @@ def collect_measurements(stage: str | Path) -> tuple[list[DisplacementSeries], l
         candidates = [reference] + sorted(members, key=lambda item: item["u_alat"] * item["sign"])
         for job in candidates:
             status = by_id.get(job["job_id"])
-            if status is None or not status.converged:
+            usable = (STATE_CONVERGED, STATE_NOT_CONVERGED) if accept_not_converged else (STATE_CONVERGED,)
+            if status is None or status.state not in usable:
                 continue
             parsed = parse_jtens(stage_path(root, job["path"]) / "jtens.out")
             u = 0.0 if job["phase"] == "reference" else float(job["sign"]) * float(job["u_alat"])

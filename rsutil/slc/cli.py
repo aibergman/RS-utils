@@ -60,7 +60,7 @@ def run_advance(args) -> int:
     from .generator import advance_slc_stage
 
     try:
-        created = advance_slc_stage(args.stage)
+        created = advance_slc_stage(args.stage, accept_not_converged=args.accept_not_converged)
     except Exception as exc:
         return _error(exc)
     print(f"materialized {len(created)} job(s)")
@@ -120,7 +120,9 @@ def run_collect(args) -> int:
     from .tensor import SLCTensor
 
     try:
-        tensor = SLCTensor.from_stage(args.stage, allow_partial=args.allow_partial)
+        tensor = SLCTensor.from_stage(
+            args.stage, allow_partial=args.allow_partial, accept_not_converged=args.accept_not_converged
+        )
         if args.enforce_asr:
             tensor.enforce_asr(args.enforce_asr)
         report = tensor.validate()
@@ -158,6 +160,8 @@ def create_slc_parser(subparsers) -> Any:
 
     advance = commands.add_parser("advance", help="Materialize jobs whose parents converged")
     advance.add_argument("stage", help="Stage directory or slc_manifest.json")
+    advance.add_argument("--accept-not-converged", action="store_true",
+                         help="Also branch from parents with valid outputs whose SCF ended converged=F (recorded)")
     advance.set_defaults(func=run_advance)
 
     render = commands.add_parser("render-slurm", aliases=["render"], help="Render a Slurm array for one phase")
@@ -188,6 +192,8 @@ def create_slc_parser(subparsers) -> Any:
     collect.add_argument("--uppasd", help="Directory for UppASD mml-style files")
     collect.add_argument("--enforce-asr", choices=["uniform", "self_site"])
     collect.add_argument("--allow-partial", action="store_true")
+    collect.add_argument("--accept-not-converged", action="store_true",
+                         help="Use runs with valid outputs whose SCF ended converged=F (listed in the diagnostics)")
     collect.set_defaults(func=run_collect)
     return parser
 
