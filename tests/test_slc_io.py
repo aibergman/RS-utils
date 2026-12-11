@@ -1,0 +1,279 @@
+"""Stage generation, manifest provenance and output parsing of the SLC workflow."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("spglib")
+
+from rsutil.core.hashing import hash_file
+from rsutil.slc.config import SLCConfig
+from rsutil.slc.generator import (
+    SLCStageError,
+    advance_slc_stage,
+    patch_type_file,
+    prepare_slc_stage,
+    read_host,
+    render_slc_slurm,
+)
+from rsutil.slc.parser import (
+    collect_measurements,
+    load_stage,
+    parse_cluster_map,
+    parse_jtens,
+    parse_report_status,
+    stage_path,
+    stage_status,
+    summarize_status,
+)
+
+from .slc_fake import TensorModel, run_fake_job, run_phase, write_bcc_fe_host, write_execution
+
+RSLMTO = {"lld": 100, "hoh": True}
+
+
+def _config(**overrides):
+    values = {"pair_cutoff": 1.0, "site_cutoff": 0.9, "rslmto": RSLMTO}
+    values.update(overrides)
+    return SLCConfig(**values)
+
+
+def _keys(text: str) -> list[str]:
+    return [line.split("=")[0].strip() for line in text.splitlines() if "=" in line]
+
+
+def _value(text: str, key: str) -> str:
+    match = re.search(rf"(?m)^{re.escape(key)}\s*=\s*(.*)$", text)
+    assert match, key
+    return match.group(1).strip()
+
+
+@pytest.fixture()
+def host(tmp_path: Path) -> Path:
+    return write_bcc_fe_host(tmp_path / "host")
+
+
+def _run_all(stage: Path, host: Path, model=None, **kwargs) -> None:
+    crystal = read_host(host).crystal
+    model = model or TensorModel()
+    for phase in ("host_axis", "reference", "displaced"):
+        run_phase(stage, phase, model, crystal, **kwargs)
+        advance_slc_stage(stage)
+
+
+# --------------------------------------------------------------------------- generation
+def test_prepare_without_soc_writes_reference_deck_and_plans_displacements(host, tmp_path):
+    prep = prepare_slc_stage(host, _config(), tmp_path / "slc")
+    assert prep.counts == {"host_axis": 0, "reference": 1, "displaced": 2}
+    manifest, root = load_stage(prep.stage_root)
+    reference = next(job for job in manifest["jobs"] if job["phase"] == "reference")
+    assert reference["state"] == "materialized"
+    assert all(job["state"] == "planned" for job in manifest["jobs"] if job["phase"] == "displaced")
+    deck = (stage_path(root, reference["path"]) / "input.nml").read_text()
+    keys = _keys(deck)
+    # size keys precede the arrays that depend on them (old rslmto ordering trap)
+    for size, array in (("ntype", "ct"), ("nclu", "inclu(1, :)"), ("npair_pos", "pair_ri(1, :)")):
+        assert keys.index(size) < keys.index(array)
+    family = manifest["families"][0]
+    assert _value(deck, "npair_pos") == str(family["n_pairs"]) == str(sum(key.startswith("pair_ri(") for key in keys))
+    assert _value(deck, "calctype") == "'I'"
+    assert _value(deck, "nsp") == "1"
+    assert _value(deck, "pre_processing") == "'newclubulk'"
+    assert _value(deck, "post_processing") == "'exchange'"
+    assert _value(deck, "local_strux") == "'site'"
+    assert _value(deck, "keep_input") == ".true."
+    assert _value(deck, "strict_out_names") == ".true."
+    assert _value(deck, "recur") == "'chebyshev'"
+    assert _value(deck, "lld") == "100"
+    assert _value(deck, "hoh") == ".true."
+    assert _value(deck, "ndisp") == "1"
+    assert np.allclose([float(v) for v in _value(deck, "disp_vec(1, :)").split(",")], 0.0)
+    assert float(_value(deck, "fermi")) == pytest.approx(-0.069559)
+    assert _value(deck, "label") == "'Fe', 'Fek0s0'"
+    impurity = (stage_path(root, reference["path"]) / "Fek0s0.nml").read_text()
+    assert "symbol = 'Fek0s0'" in impurity
+    assert "mom" not in impurity  # without SOC the spin axis is not touched
+    assert reference["inputs"]["input.nml"] == hash_file(stage_path(root, reference["path"]) / "input.nml")
+
+
+def test_manifest_records_provenance_and_symmetry(host, tmp_path):
+    prep = prepare_slc_stage(host, _config(), tmp_path / "slc")
+    manifest, root = load_stage(prep.stage_root)
+    assert manifest["software"]["rsutil"]
+    assert manifest["software"]["spglib"]
+    assert manifest["host"]["files"]["input.nml"] == hash_file(host / "input.nml")
+    assert manifest["host"]["files"]["Fe_out.nml"] == hash_file(host / "Fe_out.nml")
+    assert manifest["symmetry"]["counts"] == {"sqa_axes": 1, "irreducible_sites": 1, "displacements": 1}
+    symmetry = json.loads((root / "slc_symmetry.json").read_text())
+    assert symmetry["space_group"]["number"] == 229
+    assert symmetry["sites"][0]["displacements"][0]["direction"] == [1.0, 0.0, 0.0]
+    for job in manifest["jobs"]:
+        if job["phase"] == "displaced":
+            for field in ("sqa_id", "site_k", "direction", "u_alat", "mode", "use_soc", "sign"):
+                assert field in job
+    family = manifest["families"][0]
+    assert family["pairs_hash"] == hash_file(root / family["pairs_file"])
+    # manifests are relocatable: job paths are relative
+    assert all(not Path(job["path"]).is_absolute() for job in manifest["jobs"])
+    # round trip of the configuration stored in the manifest
+    assert SLCConfig.from_dict(manifest["config"]).identity_hash() == _config().identity_hash()
+
+
+def test_prepare_is_idempotent_and_identity_follows_science(host, tmp_path):
+    first = prepare_slc_stage(host, _config(), tmp_path / "slc")
+    again = prepare_slc_stage(host, _config(), tmp_path / "slc")
+    assert again.stage_id == first.stage_id
+    other = prepare_slc_stage(host, _config(amplitudes=(0.02,)), tmp_path / "slc")
+    assert other.stage_id != first.stage_id
+    assert prepare_slc_stage(host, _config(rslmto={"lld": 60, "hoh": True}), tmp_path / "slc").stage_id != first.stage_id
+
+
+def test_displaced_jobs_branch_independently_from_the_reference(host, tmp_path):
+    prep = prepare_slc_stage(host, _config(amplitudes=(0.005, 0.01, 0.015)), tmp_path / "slc")
+    crystal = read_host(host).crystal
+    assert advance_slc_stage(prep.stage_root) == []  # reference has not run
+    run_phase(prep.stage_root, "reference", TensorModel(), crystal)
+    created = advance_slc_stage(prep.stage_root)
+    manifest, root = load_stage(prep.stage_root)
+    displaced = [job for job in manifest["jobs"] if job["phase"] == "displaced"]
+    assert len(created) == len(displaced) == 6  # linearity audit: 3 amplitudes x (+u, -u)
+    reference = next(job for job in manifest["jobs"] if job["phase"] == "reference")
+    reference_dir = stage_path(root, reference["path"])
+    reference_deck = (reference_dir / "input.nml").read_text().splitlines()
+    for job in displaced:
+        assert job["parents"] == [reference["job_id"]]
+        assert job["staged_from_parent"]["Fek0s0.nml"] == hash_file(reference_dir / "Fek0s0_out.nml")
+        deck = (stage_path(root, job["path"]) / "input.nml").read_text()
+        vector = np.array([float(v) for v in _value(deck, "disp_vec(1, :)").split(",")])
+        assert np.allclose(vector, job["sign"] * job["u_alat"] * np.array([1.0, 0.0, 0.0]))
+        changed = {line.split("=")[0].strip() for line in set(deck.splitlines()) ^ set(reference_deck)}
+        # identical cluster, pairs, contour, recursion: only the displacement and the mode differ
+        assert changed == {"disp_vec(1, :)", "slc_mode", "pre_processing", "nstep"}
+    assert sorted({job["u_alat"] for job in displaced}) == [0.005, 0.01, 0.015]
+
+
+def test_neg_u_symmetry_option_halves_the_runs(host, tmp_path):
+    prep = prepare_slc_stage(host, _config(use_neg_u_symmetry=True), tmp_path / "slc")
+    assert prep.counts["displaced"] == 1  # inversion makes -u equivalent for bcc Fe
+    one_sided = prepare_slc_stage(host, _config(one_sided=True), tmp_path / "slc")
+    assert one_sided.counts["displaced"] == 1
+
+
+def test_soc_stage_converges_host_axes_first_and_sets_the_spin_axis(host, tmp_path):
+    prep = prepare_slc_stage(host, _config(soc=True, mode="ECA", eca_radius=0.9), tmp_path / "slc")
+    assert prep.counts == {"host_axis": 1, "reference": 1, "displaced": 4}
+    manifest, root = load_stage(prep.stage_root)
+    host_axis = next(job for job in manifest["jobs"] if job["phase"] == "host_axis")
+    assert host_axis["state"] == "materialized"
+    assert all(job["state"] == "planned" for job in manifest["jobs"] if job["phase"] != "host_axis")
+    deck = (stage_path(root, host_axis["path"]) / "input.nml").read_text()
+    assert _value(deck, "calctype") == "'B'" and _value(deck, "nsp") == "4"
+    assert "mom = 0.0000000000000000e+00, 0.0000000000000000e+00, 1.0000000000000000e+00" in (
+        stage_path(root, host_axis["path"]) / "Fe.nml"
+    ).read_text()
+    run_phase(prep.stage_root, "host_axis", TensorModel(), read_host(host).crystal)
+    advance_slc_stage(prep.stage_root)
+    manifest, root = load_stage(prep.stage_root)
+    reference = next(job for job in manifest["jobs"] if job["phase"] == "reference")
+    assert reference["state"] == "materialized"
+    family = manifest["families"][0]
+    assert len(family["inclu"]) == 9  # ECA: the displaced site and its 8 nearest neighbours
+    assert family["fermi_ry"] == pytest.approx(-0.0696)  # taken from the host_axis fermi.out
+    run_phase(prep.stage_root, "reference", TensorModel(), read_host(host).crystal)
+    advance_slc_stage(prep.stage_root)
+    manifest, root = load_stage(prep.stage_root)
+    eca = next(job for job in manifest["jobs"] if job["phase"] == "displaced")
+    deck = (stage_path(root, eca["path"]) / "input.nml").read_text()
+    assert _value(deck, "slc_mode") == "'eca'"
+    assert _value(deck, "density_policy") == "'constrained_spiral'"
+    assert _value(deck, "pre_processing") == "'newclubulk'"
+    assert {tuple(job["direction"]) for job in manifest["jobs"] if job["phase"] == "displaced"} == {(1.0, 0.0, 0.0), (0.0, 0.0, 1.0)}
+
+
+def test_hopping_radius_guard(tmp_path):
+    host = write_bcc_fe_host(tmp_path / "host", r2=(2.8612 * 0.866)**2)  # sqrt(r2) on the first shell
+    with pytest.raises(SLCStageError, match="hopping radius"):
+        prepare_slc_stage(host, _config(), tmp_path / "slc")
+
+
+def test_patch_type_file_inserts_mom_and_renames_symbol():
+    text = "&element\n symbol = 'Fe'\n/\n&par\n lmax = 2\n/\n"
+    patched = patch_type_file(text, symbol="Fe-x", mom=(1.0, 0.0, 0.0))
+    assert "symbol = 'Fe-x'" in patched
+    assert patched.index("mom =") < patched.rindex("/")
+    assert patch_type_file(patched, symbol="Fe-x", mom=(0, 1, 0)).count("mom =") == 1
+
+
+# --------------------------------------------------------------------------- parsing
+def test_parser_reads_fake_outputs_exactly(host, tmp_path):
+    model = TensorModel()
+    prep = prepare_slc_stage(host, _config(soc=True), tmp_path / "slc")
+    _run_all(prep.stage_root, host, model)
+    manifest, root = load_stage(prep.stage_root)
+    job = next(job for job in manifest["jobs"] if job["phase"] == "displaced" and job["sign"] > 0)
+    jtens = parse_jtens(stage_path(root, job["path"]) / "jtens.out")
+    assert jtens.header["nsp"] == 4 and jtens.header["soc"] is True and jtens.header["nmax"] == 609
+    assert jtens.spin_axis == (0.0, 0.0, 1.0)
+    assert np.isnan(jtens.T[:, 2, :]).all() and np.isnan(jtens.T[:, :, 2]).all()
+    assert np.isfinite(jtens.T[:, :2, :2]).all()
+    assert np.isnan(jtens.D[:, :2]).all() and np.isfinite(jtens.D[:, 2]).all()
+    cluster = parse_cluster_map(stage_path(root, job["path"]) / "cluster_map.out")
+    displaced = [site for site in cluster if site.is_displaced]
+    assert len(displaced) == 1 and np.allclose(np.subtract(displaced[0].cr, displaced[0].cr_eq), job["disp_vec_alat"])
+    report = parse_report_status(stage_path(root, job["path"]) / "report.out")
+    assert report["finished"] and report["slc_mode"] == "seca" and report["converged"] is None
+    series, statuses = collect_measurements(prep.stage_root)
+    assert {item.state for item in statuses} == {"converged"}
+    assert [(item.disp_id, list(item.u_alat)) for item in series] == [("d0", [-0.01, 0.0, 0.01]), ("d1", [-0.01, 0.0, 0.01])]
+    first = series[0]
+    point = list(first.u_alat).index(0.01)
+    np.testing.assert_allclose(first.T[:, point, :2, :2], jtens.T[:, :2, :2], rtol=0, atol=0)
+
+
+def test_status_reports_cover_hT_resubmission_states(host, tmp_path):
+    prep = prepare_slc_stage(host, _config(amplitudes=(0.005, 0.01, 0.015)), tmp_path / "slc")
+    crystal = read_host(host).crystal
+    run_phase(prep.stage_root, "reference", TensorModel(), crystal)
+    advance_slc_stage(prep.stage_root)
+    manifest, root = load_stage(prep.stage_root)
+    displaced = [job for job in manifest["jobs"] if job["phase"] == "displaced"]
+    model = TensorModel()
+    run_fake_job(root, manifest, displaced[0], model, crystal=crystal)                       # converged
+    run_fake_job(root, manifest, displaced[1], model, crystal=crystal, return_code=1)        # failed (exit)
+    run_fake_job(root, manifest, displaced[2], model, crystal=crystal, finished=False)       # failed (no status line)
+    run_fake_job(root, manifest, displaced[3], model, crystal=crystal, drop_last_pair=True)  # invalid (pair count)
+    write_execution(stage_path(root, displaced[4]["path"]), manifest["stage_id"], displaced[4]["job_id"], status="running", return_code=None)
+    states = {item.job_id: item.state for item in stage_status(prep.stage_root, phase="displaced")}
+    assert [states[job["job_id"]] for job in displaced] == ["converged", "failed", "failed", "invalid", "running", "missing"]
+    summary = summarize_status(stage_status(prep.stage_root))
+    assert summary["displaced"]["converged"] == 1 and summary["reference"]["converged"] == 1
+    render = render_slc_slurm(prep.stage_root, phase="displaced", executable="/opt/rslmto/rslmto.x", launcher="srun", time_limit="01:00:00")
+    assert render.array_size == 5  # converged jobs are not resubmitted
+    rows = render.run_list_path.read_text().splitlines()
+    assert rows[0] == "array_index\tjob_id\tphase\tpath" and len(rows) == 6
+    script = render.script_path.read_text()
+    assert "#SBATCH --array=0-4" in script and "RSUTIL_SLC_JOB_ID" in script and '"srun","/opt/rslmto/rslmto.x","input.nml"' in script
+    # a not-converged ECA run is reported as such
+    eca = prepare_slc_stage(host, _config(mode="ECA"), tmp_path / "eca")
+    run_phase(eca.stage_root, "reference", TensorModel(), crystal)
+    advance_slc_stage(eca.stage_root)
+    manifest, root = load_stage(eca.stage_root)
+    job = next(job for job in manifest["jobs"] if job["phase"] == "displaced")
+    run_fake_job(root, manifest, job, model, crystal=crystal, converged=False)
+    assert {item.job_id: item.state for item in stage_status(eca.stage_root)}[job["job_id"]] == "not_converged"
+
+
+def test_wrong_execution_identity_is_not_trusted(host, tmp_path):
+    prep = prepare_slc_stage(host, _config(), tmp_path / "slc")
+    crystal = read_host(host).crystal
+    run_phase(prep.stage_root, "reference", TensorModel(), crystal)
+    manifest, root = load_stage(prep.stage_root)
+    reference = next(job for job in manifest["jobs"] if job["phase"] == "reference")
+    write_execution(stage_path(root, reference["path"]), "another-stage", reference["job_id"])
+    status = {item.job_id: item for item in stage_status(prep.stage_root)}[reference["job_id"]]
+    assert status.state == "running" and "different job" in status.messages[0]
