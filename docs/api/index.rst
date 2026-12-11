@@ -22,6 +22,7 @@ read and write them.
    setup
    cif
    campaign
+   slc
    results
    ase
    bands

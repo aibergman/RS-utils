@@ -412,8 +412,8 @@ schema `rsutil-slc-tensor-v1`), `write_uppasd_mml` (UppASD-style spin-lattice co
   give the on-site LKAG tensor in `jtens.out`? Until confirmed, `include_onsite=False` and `B_μκ` is
   computed only when on-site data exist.
 * **Q6 – sum over α in B'.** Eq. (B9) sums `Γ^{ααμ}` over α, which for an isotropic tensor gives 3×
-  the Heisenberg derivative. v1 uses the Heisenberg-like part (`spin_trace="heisenberg"`) and offers
-  `"trace"`; confirm the intended normalization.
+  the Heisenberg derivative. v1 uses the Heisenberg-like part `tr(Γ^μ)/3` (`spin_trace="isotropic"`) and offers
+  `"sum"`; confirm the intended normalization.
 * **Q7 – ECA–sECA gap** (12-35 % upstream vs 3-5 % in the paper) and the unmet strict SCF criterion of
   the ECA runs: needs analysis before ECA results are used quantitatively.
 * **Q8 – UppASD format.** The spin-lattice coupling input of UppASD's SLD module is written as a
@@ -424,7 +424,42 @@ schema `rsutil-slc-tensor-v1`), `write_uppasd_mml` (UppASD-style spin-lattice co
   (e.g. `xx` from ŝ = y and ŝ = z) and reports their spread as a diagnostic of this assumption.
 * **Q10 – host axis runs.** For `soc=True`, RS-utils generates one bulk `nsp=4` SCF per axis from the
   user's host. If the user's host is already `nsp=4` at an axis, `reuse_host_axis` skips that job.
+* **Q11 – reference runs use `ndisp=1` with `disp_vec=0`.** So that the automatic local region, `nmax`
+  and `local_strux='site'` are identical in the reference and the displaced runs, the reference deck
+  differs from a displaced deck only in `disp_vec`, `slc_mode`, `pre_processing` and `nstep`. Confirm that
+  `ndisp>0` with `slc_mode='none'` is supported upstream (the parser checks `nmax` equality either way).
+* **Q12 – `T` of non-magnetic sites.** Pairs that involve `σ = 0` sites are generated (they are needed for
+  the ASR) but their `T` is whatever LKAG returns; confirm the expected magnitude before relying on them.
 * **Edge cases handled:** displaced neighbour crossing `sqrt(r2)` (fatal upstream: choose `r2` away from a
   shell; RS-utils checks `|u|` against the distance of the nearest shell to `sqrt(r2)`); labels ≤ 8
   characters; pairs ≤ 100000; `ndisp ≤ 64` (v1 uses 1); sites with `σ = 0` (empty spheres, nonmagnetic
   atoms) are kept as displacement sites but their pairs only enter through `T` of magnetic sites.
+
+---
+
+## 7. Implementation notes (v1, as built)
+
+* Modules and tests: `rsutil/slc/{config,symmetry,generator,parser,tensor,analysis,export,cli}.py`;
+  `tests/test_slc_symmetry.py` (20), `tests/test_slc_io.py` (13), `tests/test_slc_tensor.py` (9).
+  `tests/slc_fake.py` is a stand-in for RS-LMTO that writes `jtens.out`, `cluster_map.out`,
+  `report.out`, `fermi.out` and type files from an analytic, symmetry-consistent tensor model
+  (Heisenberg `J(r)`, three-site DM, pseudo-dipolar `A`) and is used for end-to-end tests including the
+  rendered Slurm wrapper and the CLI.
+* Unfolding is solved as least squares: inner layer per axis over `M(ŝ)` (transverse 2×2 block × 3 `μ`),
+  outer layer over `G_σ` (9 spin components × 3 `μ`). The transverse block is expressed in a frame of
+  Cartesian unit vectors, so `NaN` entries of `jtens.out` never enter. Rank deficits raise
+  `SymmetryCoverageError`; the outer residual measures the disagreement between spin axes (Q9).
+* The outer layer needs, per target key, data from every computed axis at *some* site; since the inner
+  layer measures every `M(ŝ)` orbit, the SQA set is chosen from the point group of `G_σ` (rank 9 of the
+  planes `⊥ R ŝ`). This reproduces 1 (cubic) / 2 (tetragonal, hexagonal, trigonal) / 3 (lower) axes.
+* With a site inversion (or any `g ∈ M_k` with `Rê = −ê`) the symmetric unfolding combines `+u` on a
+  pair with `+u` on its image, i.e. `−u` on the pair: forward differences become central after
+  unfolding (verified in `test_linearity_audit_and_forward_differences`). This is why
+  `use_neg_u_symmetry=True` is safe there; the raw forward derivatives still carry the `O(u)` error and
+  are what the linearity audit and the raw-symmetry check see.
+* `B'` attenuation uses `r̄` in units of alat (Λ dimensionless, as in the paper's Fig. 5); the
+  polynomial extrapolation (default Λ ∈ [1.5, 3], cubic) is reported together with the unattenuated
+  finite sum (`direct`). For a finite model the extrapolation error shrinks from 15 % to 0.3 % as the
+  Λ grid approaches 0 (test), so the grid is a user choice to be converged for real data.
+* `γ_m` uses `a J'_0 = Σ_j Σ_k Γ^{iso}_{0jk}·(r_k − r_0)` (homogeneous dilation) and `J_0` from the
+  reference runs' equilibrium `J` within `pair_cutoff`; `approximation="two_body"` keeps `k ∈ {0, j}`.

@@ -277,3 +277,50 @@ def test_wrong_execution_identity_is_not_trusted(host, tmp_path):
     write_execution(stage_path(root, reference["path"]), "another-stage", reference["job_id"])
     status = {item.job_id: item for item in stage_status(prep.stage_root)}[reference["job_id"]]
     assert status.state == "running" and "different job" in status.messages[0]
+
+
+# --------------------------------------------------------------------------- execution + CLI
+def test_rendered_slurm_wrapper_writes_evidence_accepted_by_status(host, tmp_path):
+    import os
+    import subprocess
+
+    prep = prepare_slc_stage(host, _config(soc=True), tmp_path / "slc")
+    executable = tmp_path / "fake-rslmto.sh"
+    executable.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -e\n"
+        "cp Fe.nml Fe_out.nml\n"
+        "printf '# fermi (Ry)\\n -6.96E-02\\n' > fermi.out\n"
+        "echo 'rslmto finished: status=ok slc_mode=none converged=T' > report.out\n"
+    )
+    executable.chmod(0o755)
+    render = render_slc_slurm(prep.stage_root, phase="host_axis", executable=str(executable))
+    environment = {**os.environ, "SLURM_ARRAY_TASK_ID": "0"}
+    completed = subprocess.run(["bash", str(render.script_path)], env=environment, capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stderr
+    (status,) = stage_status(prep.stage_root, phase="host_axis")
+    assert status.state == "converged" and status.details["fermi"] == pytest.approx(-0.0696)
+    manifest, root = load_stage(prep.stage_root)
+    evidence = json.loads((stage_path(root, manifest["jobs"][0]["path"]) / "rsutil_execution.json").read_text())
+    assert evidence["identity"]["slc_stage_id"] == manifest["stage_id"] and evidence["return_code"] == 0
+    assert advance_slc_stage(prep.stage_root)  # the references can now be materialized
+
+
+def test_cli_collect_end_to_end(host, tmp_path):
+    from .conftest import run_rsutil
+
+    config = tmp_path / "slc.json"
+    config.write_text(json.dumps({"pair_cutoff": 1.0, "site_cutoff": 1.2, "amplitudes": [1e-4], "rslmto": RSLMTO}))
+    result = run_rsutil(tmp_path, "slc", "prepare", str(host), "--config", str(config), "--destination", "stage")
+    assert result.returncode == 0, result.stderr
+    stage = next((tmp_path / "stage").iterdir())
+    crystal = read_host(host).crystal
+    for phase in ("reference", "displaced"):
+        run_phase(stage, phase, TensorModel(), crystal)
+        assert run_rsutil(tmp_path, "slc", "advance", str(stage)).returncode == 0
+    result = run_rsutil(tmp_path, "slc", "collect", str(stage), "--output", "slc.h5", "--report", "report.txt", "--uppasd", "uppasd")
+    assert result.returncode == 0, result.stderr
+    assert "PASSED" in result.stdout
+    assert (tmp_path / "slc.h5").is_file() and (tmp_path / "uppasd" / "mmlfile").is_file()
+    status = run_rsutil(tmp_path, "slc", "status", str(stage))
+    assert "displaced: converged 2" in status.stdout

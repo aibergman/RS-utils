@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### New workflows
+
+- Finite-displacement spin-lattice coupling stage (`rsutil slc plan|prepare|advance|render-slurm|status|collect`, `rsutil.slc`), following Miranda et al., Phys. Rev. Materials 9, 024409 (2025). It needs the RS-LMTO-ASA impurity-mode displacement support (`slc_mode = 'seca' | 'eca'`, `ndisp`/`disp_*`, `npair_pos`, `jtens.out`, `cluster_map.out`). Two-layer symmetry reduction (sign-preserving crystal group for the global spin axes, magnetic space group for sites and displacements), central differences with an optional linearity audit, unfolding to the full 3×3×3 tensor, acoustic-sum-rule diagnostics, Moriya and `𝒟_q` checks, magnetoelastic constants `B'`, magnetic Grüneisen parameter, HDF5 and UppASD-style export. Design contract: `docs/SLC_DESIGN.md`.
+- New optional extra `slc` (`spglib`, `h5py`); `h5py` added to the `test`, `full` and `dev` extras.
+
 ## 1.0.0 — 2026-11-17
 
 First public release, distributed on PyPI as `rslmto-utils` under the GNU GPL v3. It follows the 0.11.0rc1 candidate (31 August 2026); the HT qualification evidence was gathered on that candidate. Changes since then:

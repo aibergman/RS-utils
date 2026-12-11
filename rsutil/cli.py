@@ -2974,6 +2974,9 @@ Examples:
     create_campaign_parser(subparsers)
     create_setup_parser(subparsers)
     create_viz_parser(subparsers)
+    from .slc.cli import create_slc_parser
+
+    create_slc_parser(subparsers)
 
     # Existing flags for backward compatibility
     parser.add_argument(

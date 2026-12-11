@@ -41,6 +41,7 @@ bands = [
     "seekpath>=2.0.0",
 ]
 visualization = ["pyvista"]
+slc = ["spglib>=2.0.0", "h5py>=3.0"]
 test = [
     "pytest>=7.0.0",
     "ase>=3.22",
@@ -48,12 +49,14 @@ test = [
     "scipy>=1.7.0",
     "spglib>=2.0.0",
     "seekpath>=2.0.0",
+    "h5py>=3.0",
 ]
 full = [
     "matplotlib>=3.5.0",
     "scipy>=1.7.0",
     "spglib>=2.0.0",
     "seekpath>=2.0.0",
+    "h5py>=3.0",
     "ase>=3.22",
     "pyvista",
 ]
@@ -64,6 +67,7 @@ dev = [
     "scipy>=1.7.0",
     "spglib>=2.0.0",
     "seekpath>=2.0.0",
+    "h5py>=3.0",
     "black",
     "flake8",
 ]

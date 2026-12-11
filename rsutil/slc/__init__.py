@@ -6,6 +6,8 @@ impurity-mode displacement support (``slc_mode = 'seca' | 'eca'``).
 """
 
 from .config import SLCConfig, SLCConfigError
+from .generator import advance_slc_stage, plan_stage, prepare_slc_stage, render_slc_slurm
+from .parser import collect_measurements, stage_status
 from .symmetry import (
     MeasuredDerivative,
     SLCCrystal,
@@ -13,8 +15,17 @@ from .symmetry import (
     SymmetryPlan,
     build_symmetry_plan,
 )
+from .tensor import SLCIncompleteError, SLCTensor
 
 __all__ = [
+    "SLCIncompleteError",
+    "SLCTensor",
+    "advance_slc_stage",
+    "collect_measurements",
+    "plan_stage",
+    "prepare_slc_stage",
+    "render_slc_slurm",
+    "stage_status",
     "MeasuredDerivative",
     "SLCConfig",
     "SLCConfigError",
