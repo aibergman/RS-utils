@@ -324,3 +324,21 @@ def test_cli_collect_end_to_end(host, tmp_path):
     assert (tmp_path / "slc.h5").is_file() and (tmp_path / "uppasd" / "mmlfile").is_file()
     status = run_rsutil(tmp_path, "slc", "status", str(stage))
     assert "displaced: converged 2" in status.stdout
+
+
+def test_nsp2_reuses_a_z_axis_host_without_host_axis_jobs(tmp_path):
+    host = write_bcc_fe_host(tmp_path / "host", nsp=2)
+    config = _config(soc=True, rslmto={"lld": 20, "hoh": False, "nsp": 2, "recur": "block",
+                                       "intersite_mode": None, "exchange_integration": None})
+    prep = prepare_slc_stage(host, config, tmp_path / "slc")
+    assert prep.counts == {"host_axis": 0, "reference": 1, "displaced": 4}
+    manifest, root = load_stage(prep.stage_root)
+    deck = (stage_path(root, manifest["jobs"][0]["path"]) / "input.nml").read_text()
+    assert _value(deck, "nsp") == "2" and _value(deck, "recur") == "'block'"
+    assert "intersite_mode" not in deck and "exchange_integration" not in deck
+    with pytest.raises(SLCStageError, match="nsp=2 run"):
+        prepare_slc_stage(write_bcc_fe_host(tmp_path / "host1", nsp=1), config, tmp_path / "other")
+    from rsutil.slc.config import SLCConfigError
+
+    with pytest.raises(SLCConfigError):
+        _config(rslmto={"lld": 20, "hoh": False, "nsp": 2})  # soc=False needs nsp=1

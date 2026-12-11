@@ -152,6 +152,15 @@ class SLCConfig:
             raise SLCConfigError("rslmto.lld must be a positive integer")
         rslmto["lld"] = int(rslmto["lld"])
         rslmto["hoh"] = bool(rslmto["hoh"])
+        if "nsp" in rslmto:
+            nsp = int(rslmto["nsp"])
+            allowed = (2, 4) if self.soc else (1,)
+            if nsp not in allowed:
+                raise SLCConfigError(
+                    f"rslmto.nsp={nsp} is not allowed with soc={self.soc} (allowed: {allowed}); "
+                    "nsp=2 is collinear+SOC with the spin axis fixed to +z"
+                )
+            rslmto["nsp"] = nsp
         if str(rslmto.get("recur", "")).lower() == "block":
             # Allowed for reproducing legacy numbers, but recorded loudly.
             rslmto["recur"] = "block"
@@ -160,8 +169,14 @@ class SLCConfig:
     # ------------------------------------------------------------------ helpers
     @property
     def nsp(self) -> int:
-        """RS-LMTO ``nsp`` used for every SLC run (1 without SOC, 4 with SOC)."""
+        """RS-LMTO ``nsp`` of every SLC run: 1 without SOC, 4 with SOC.
 
+        ``rslmto.nsp = 2`` (collinear + SOC) is accepted with SOC when every spin
+        axis is z (RS-LMTO forces +z for nsp < 3); the host is then used directly.
+        """
+
+        if "nsp" in self.rslmto:
+            return int(self.rslmto["nsp"])
         return 4 if self.soc else 1
 
     def amplitudes_alat(self, alat: float) -> tuple[float, ...]:

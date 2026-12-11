@@ -497,6 +497,14 @@ def plan_stage(host_dir: str | Path, config: SLCConfig) -> tuple[HostCalculation
         mag_symprec=config.mag_symprec,
         sqa_axes=config.sqa_axes,
     )
+    if config.soc and config.nsp == 2:
+        if any(axis.sqa_id != "z" for axis in plan.axes):
+            raise SLCStageError(
+                "rslmto.nsp=2 fixes the spin axis to +z, but this crystal needs the axes "
+                + ", ".join(axis.sqa_id for axis in plan.axes) + "; use nsp=4"
+            )
+        if host.nsp != 2:
+            raise SLCStageError(f"rslmto.nsp=2 reuses the host directly, which must be an nsp=2 run (found nsp={host.nsp})")
     symmetry = plan.to_dict()
     stage_identity = {
         "schema": SLC_STAGE_SCHEMA,
@@ -512,7 +520,7 @@ def plan_stage(host_dir: str | Path, config: SLCConfig) -> tuple[HostCalculation
     jobs: list[dict[str, Any]] = []
     host_axis_jobs: dict[str, str] = {}
     for axis in plan.axes:
-        if config.soc and axis.sqa_id not in config.reuse_host_axis:
+        if config.soc and config.nsp == 4 and axis.sqa_id not in config.reuse_host_axis:
             payload = {"phase": "host_axis", "sqa_id": axis.sqa_id}
             job_id = _job_id(stage_id, payload)
             host_axis_jobs[axis.sqa_id] = job_id
