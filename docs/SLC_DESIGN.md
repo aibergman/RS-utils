@@ -1,0 +1,430 @@
+# Spin-lattice coupling (SLC) workflow: design contract
+
+Status: design contract for `rsutil.slc` (branch `feature/slc-protocol`).
+Physics reference: I. P. Miranda *et al.*, Phys. Rev. Materials **9**, 024409 (2025) (below: "the paper").
+Code reference: RS-LMTO-ASA branch `claude/affectionate-cray-smdlzh`, commit `bd217c7`
+(`docs/slc_finite_displacement.md` there is the authoritative description of the Fortran side).
+
+The workflow computes the rank-3 spin-lattice tensor
+
+```text
+Γ_ijk^{αβμ} = ∂T_ij^{αβ} / ∂u_k^μ        (mRy/Å)
+```
+
+by central finite differences of the LKAG exchange tensor `T_ij` of an embedded impurity cluster in which
+one site `k` is displaced. v1 covers collinear magnetic ground states (FM, AFM, ferrimagnets), with and
+without spin-orbit coupling (SOC). Noncollinear references are reserved (`noncollinear=True` raises
+`NotImplementedError`).
+
+---
+
+## 0. Findings of the read-only audit
+
+### 0.1 RS-utils (base `574157e`, 296 tests passing)
+
+| Area | What exists | Reused by SLC |
+|---|---|---|
+| `rsutil/core/hashing.py` | `canonical_json`, `scientific_hash` (timestamps dropped), `hash_file` | stage/job identities, input hashes |
+| `rsutil/core/contracts.py` | `RSStructure`, `StructureSite`, `PairKey(i, j, R)` (zero-based, integer `R`), `Diagnostic`, `ErrorCode` | site/pair keys, diagnostics |
+| `rsutil/exchange/reference.py` | `build_rs_structure(lattice_nml, input_nml)`: `a` and `crd` in alat, Cartesian; `izp` maps basis sites to RS types | crystal input for symmetry |
+| `rsutil/impurity.py` | `prepare_impurity`, `_copy_generated_seed` (renames `symbol` to the label), `_patch_inclu_assignments` | type-file copying with symbol rename |
+| `rsutil/campaign/ht17.py` | Slurm array rendering helpers, execution evidence `rsutil_execution.json` (`rsutil-execution-v1`), three-axis status (execution / output / scientific) and summary states (`GENERATED`, `COMPLETED_VALID`, `FAILED`, ...) | status vocabulary, evidence schema, render helpers |
+| `rsutil/campaign/exchange_stage.py` | the "explicit derived stage" pattern: stage id from parent identity + policy, `<stage_id>/` root, a JSON stage manifest listing jobs with `array_index`, relative paths and hashes, `render-slurm` / `status` / `collect` commands | the SLC stage follows this pattern one-to-one |
+| `rsutil/export/uppasd.py` | UppASD `posfile`/`momfile`/`jfile`/`dmfile` writers (mRy, lattice units) | export conventions |
+
+RS-utils conventions that the SLC module keeps: frozen dataclasses with `to_dict`/`from_dict`; versioned
+JSON schemas (`rsutil-…-v1`); only relative paths inside manifests (relocatable trees); atomic writes;
+explicit stages that are never chained automatically and never retried; filesystem-only status (no
+scheduler queries); zero-based indices internally, one-based only at the Fortran boundary.
+
+### 0.2 RS-LMTO-ASA (`bd217c7`)
+
+Summary of the interface delivered for this workflow (details in §2):
+
+* every SLC run is an impurity run (`&control calctype='I'`) on a converged bulk host;
+* displacement keys `&lattice ndisp, disp_site(n,:), disp_vec(n,:)` (alat, Cartesian); `ndisp>0`
+  forces `local_strux='site'`; `local_radius` (0 = automatic R_strux + R_hop) and `herm_tol` guard the
+  local/bulk boundary;
+* pairs by equilibrium position: `npair_pos, pair_ri(n,:), pair_rj(n,:)` (alat);
+* `&control slc_mode='seca'|'eca'`, `keep_input=.true.`, `strict_out_names=.true.`;
+* outputs `jtens.out` (full-precision tensor rows with a NaN validity mask), `cluster_map.out`,
+  `fermi.out`, and the `report.out` status line `rslmto finished: status=ok slc_mode=… converged=…`.
+
+Audit notes that affect RS-utils (verified in the source):
+
+1. **`jtens.out` columns 12-17 are not the equilibrium positions.** `write_jtens_row`
+   (`source/exchange.f90:1452-1454`) writes `cr(:,i), cr(:,j)` twice, so in a displaced run columns 12-17
+   repeat the actual positions. The parser therefore identifies pairs by the pair number (column 1 is the
+   row of our `pair_ri/pair_rj` list) and cross-checks the equilibrium positions with `cluster_map.out`
+   (`cr_eq` by cluster index). Reported upstream as an open item (§6).
+2. Recursion route: block recursion is neither spin-axis invariant (≈1e-2 mRy) nor smooth in `u`; the
+   Chebyshev one-shot route (`recur='chebyshev'`, `intersite_mode='one_shot'`,
+   `exchange_integration='moments'`) is the v1 default and is required for `nsp=3,4`.
+3. Γ is not converged in recursion depth at `lld=100` for bcc Fe (−25 % against block `lld=20`); the
+   workflow offers an `lld` convergence scan (§1.6) and records `lld` in every identity.
+4. `hoh` changes Γ by a factor ≈4 (bcc Fe NN Γ^{xx,x}: 0.51 vs 2.02 mRy/Å); `hoh=.true.` reproduces the
+   paper's ≈1.9 mRy/Å. `hoh` is part of the scientific identity, never defaulted silently.
+5. ECA–sECA differences measured upstream (12-35 %) exceed the paper's 3-5 % and are unexplained; the
+   workflow supports both modes on identical decks so this can be studied.
+6. Output files are written as `<symbol>_out.nml`: every impurity type file is a copy of a host file with
+   `symbol` renamed to its label, and `strict_out_names=.true.` is always set.
+
+---
+
+## 1. HT integration plan
+
+### 1.1 Stage, not engine
+
+`rsutil slc` is an explicit stage in the sense of `campaign exchange`: it prepares directories, records
+provenance, renders Slurm arrays, classifies status from files, and collects results. It never submits,
+waits, chains, or retries. Dependencies between phases are resolved by an explicit `advance` command
+that materializes downstream jobs only from parents classified `COMPLETED_VALID`.
+
+```text
+converged bulk host (user)                      ─┐
+   │  rsutil slc prepare  (symmetry plan, stage manifest, phase-1 jobs)
+   ▼                                              │ never chained automatically
+[host_axis]  bulk SCF per global spin axis ŝ      │ (only soc=True, nsp=4)
+   │  rsutil slc advance
+   ▼
+[reference]  equilibrium impurity run per (ŝ, k)  │ u = 0, same deck as the displaced runs
+   │  rsutil slc advance
+   ▼
+[displaced]  one run per (ŝ, k, ê, ±, |u|)         │ each copies the SAME converged reference
+   │  rsutil slc status / collect
+   ▼
+SLCTensor (tensor.py) → analysis.py → export.py (HDF5, UppASD, report)
+```
+
+Each displaced job is materialized from the converged reference of its own `(ŝ, k)` and nothing else:
+displacements are never chained, so every job is independent and the displaced phase is one
+embarrassingly parallel Slurm array.
+
+### 1.2 Directory layout
+
+```text
+<destination>/<stage_id>/
+  slc_manifest.json            # schema rsutil-slc-stage-v1 (the single source of truth)
+  slc_symmetry.json            # serialized SymmetryPlan (also embedded by hash in the manifest)
+  jobs/
+    host_axis/<sqa_id>/                       input.nml, <label>.nml …
+    reference/<sqa_id>/<site_id>/             input.nml, type files
+    displaced/<sqa_id>/<site_id>/<disp_id>/<sign><amp_id>/
+  slurm/<phase>/slc_run_list.tsv, submit_array.sbatch
+  collected/slc_results.json   # status + parsed blocks (collect)
+```
+
+Identifiers are short, readable, and stable: `sqa_id ∈ {z, x, y}` (or `s0, s1, …` for general axes),
+`site_id = k<basis index>`, `disp_id = d<n>`, sign `p`/`m`, amplitude `a<n>`.
+
+### 1.3 Identities and provenance
+
+* `stage_id = scientific_hash({schema, host input hashes (input.nml, lattice.nml, type files),
+  normalized SLCConfig, symmetry-plan hash, rslmto settings})[:16]`. Changing any scientific setting
+  (amplitudes, cutoffs, `lld`, `hoh`, mode, SOC, SQA set) creates a new stage directory; operational
+  resources never do.
+* `job_id = scientific_hash({stage_id, phase, sqa_id, site, direction, sign, amplitude, mode, soc})`.
+* `slc_manifest.json` records: `rsutil` version, `spglib` version, `numpy` version, Python version, the
+  RS-LMTO commit expected (`config.rslmto_commit`, compared with the `jtens.out` header at collect time),
+  the host files and their SHA-256, the full normalized config, the symmetry tables (operations, orbits,
+  site groups, displacement specs, SQA coverage), every job with its `(phase, sqa_id, site_k, direction,
+  amplitude, sign, mode, use_soc)`, its relative path, its parent job ids, the SHA-256 of each generated
+  input file, and (after `advance`) the SHA-256 of each file copied from the parent.
+* Execution evidence reuses `rsutil_execution.json` (`rsutil-execution-v1`) written by the rendered
+  Slurm wrapper; identity keys: `slc_stage_id, job_id, phase, array_index`.
+
+### 1.4 Job status (compatible with HT resubmission)
+
+`parser.job_status(job_dir, job)` keeps the three HT axes and adds a compact state:
+
+| state | condition |
+|---|---|
+| `missing` | no execution evidence and no outputs (not run yet, or directory missing) |
+| `running` | evidence `status=running`, or outputs without final evidence |
+| `failed` | exit ≠ 0 / signal, or exit 0 without the `rslmto finished: status=ok` line |
+| `not_converged` | status line says `converged=F` for a job that requires SCF (host_axis, ECA) |
+| `invalid` | outputs present but `jtens.out`/`cluster_map.out` fail validation (pair count, positions, NaN mask, `nmax` mismatch with the reference) |
+| `converged` | exit 0 and status line present and (if SCF) `converged=T` and outputs valid |
+
+`status --resubmit-list <file>` writes the run list of all non-`converged` jobs of a phase so the
+existing `render-slurm` can be pointed at it. `converged` maps to the HT summary `COMPLETED_VALID`.
+
+### 1.5 CLI (`rsutil slc …`)
+
+```text
+rsutil slc plan     HOST_DIR --config slc.json            # print symmetry plan + job counts, writes nothing
+rsutil slc prepare  HOST_DIR --config slc.json --destination slc-runs
+rsutil slc advance  STAGE                                  # materialize jobs whose parents converged
+rsutil slc render-slurm STAGE --phase displaced --executable rslmto.x [--launcher 'srun'] …
+rsutil slc status   STAGE [--phase …] [--resubmit-list failed.tsv]
+rsutil slc collect  STAGE --output slc_tensor.h5 [--report report.txt] [--uppasd DIR]
+```
+
+### 1.6 Linearity and convergence audits
+
+* `amplitudes=[0.005, 0.010, 0.015]` (alat by default, `amplitude_unit='angstrom'` optional) generates
+  ±u for each amplitude; `tensor.py` fits polynomials and reports R² and the quadratic/linear ratio.
+* `lld` scans are separate stages (different `lld` → different `stage_id`); `collect` of several stages
+  can be compared with `analysis.compare_tensors`.
+
+### 1.7 Truncation-error cancellation
+
+All runs of one `(ŝ, k)` family share: the cluster (`rc`), `r2`, `ct`, the `inclu` set, the type files
+and their order, `local_strux='site'`, `local_radius`, the pair list (by position, same order), the
+energy contour (`channels_ldos`, `energy_min/max`), `lld`, the recursion route, `hoh`, and the host
+Fermi energy. Only `ndisp/disp_site/disp_vec` (and `slc_mode`, `pre_processing`) differ. The parser
+asserts equal `nmax` (from the `jtens.out` header) across the family.
+
+---
+
+## 2. RS-LMTO-ASA interface specification
+
+Units: `alat` in Å; positions, `disp_*`, `pair_*`, `local_radius` in alat (Cartesian); `r2` in Å²; `rc`
+in alat²; energies in Ry, exchange in mRy. Spin axis = `&par mom` (global Cartesian, unit vector) in
+every type file.
+
+### 2.1 Run types
+
+| phase | `calctype` | `pre_processing` | `post_processing` | `slc_mode` | `nsp` | other |
+|---|---|---|---|---|---|---|
+| host (user) | `'B'` | `'bravais'` | — | — | 1 (soc=False), 2/4 | converged |
+| host_axis (soc=True) | `'B'` | `'bravais'` | — | — | 4 | `mom=ŝ` in every type file, start from host files |
+| reference (u=0) | `'I'` | `'newclubulk'` | `'exchange'` | — | 1 or 4 | `fermi`=host E_F, `local_strux='site'` |
+| displaced sECA | `'I'` | `'none'` | `'exchange'` | `'seca'` | 1 or 4 | type files from the reference, `ndisp=1` |
+| displaced ECA | `'I'` | `'newclubulk'` | `'exchange'` | `'eca'` | 1 or 4 | start from reference files; `density_policy='constrained_spiral'` for nsp 4 |
+
+`soc=False` uses `nsp=1` (spin and lattice decoupled; the axis is irrelevant, `nsp=3` only as a
+rotational check). `soc=True` uses `nsp=4` for every axis, including z, so that all axes share one
+Hamiltonian route (`nsp=2` forces +z and would mix routes between axes).
+
+Common settings written into every SLC deck: `&control keep_input=.true., strict_out_names=.true.,
+recur='chebyshev', intersite_mode='one_shot', exchange_integration='moments', lld=<config>`,
+`&hamiltonian hoh=<config>`, `&lattice strux_backend='legacy'` (strux_lib only for lmax 3; see upstream
+caveat 7.5), `&energy fermi=<host E_F>`.
+
+### 2.2 `&lattice` ordering (old size-key trap)
+
+Emitted in this order by a dedicated writer (f90nml is not used for `&lattice`):
+`ntype, nclu, npair_pos`, other scalars, `ct`, `r2`, `inclu(n,:)`, `pair_ri(n,:)/pair_rj(n,:)`,
+`ndisp`, `disp_site(n,:)`, `disp_vec(n,:)`, `local_strux`, `local_radius`.
+
+### 2.3 Type files
+
+Host types: the converged `<label>_out.nml` of the host (or host_axis) run, copied as `<label>.nml`.
+Impurity types (`inclu` sites, one type per site, labels `<El>-k<b>s<n>`, ≤ 8 characters): a copy of
+the type file of the host type of that site with `symbol='<label>'`. In `displaced` jobs every type
+file comes from the reference run's `<symbol>_out.nml`. For `soc=True` the `&par mom` line is set to
+`ŝ` in every type file; the AFM/ferrimagnetic sign stays in the potential's spin polarization (the
+collinear host's negative moments), see open question Q4.
+
+### 2.4 Sites and pairs
+
+For representative site `k` (basis index `b_k`, home cell): `disp_site = crd(:, b_k)`. Pairs are all
+unordered site pairs `{i, j}` with `0 < |r_ij| ≤ pair_cutoff` and `|r_i − r_k|, |r_j − r_k| ≤
+site_cutoff` (alat, tolerance 1e-6), emitted once each in a canonical order (sorted by `(|r_ij|,
+max(|r_ik|,|r_jk|), i, j)`); `T_ji = T_ijᵀ` gives the reverse orientation. Optional on-site pairs
+(`include_onsite=True`, `pair_ri = pair_rj`, needed for `B_μκ`) — see Q5.
+
+### 2.5 Outputs parsed
+
+* `jtens.out`: header (`# version … commit …`, `# calctype … nsp … recur … lld … hoh … soc …`,
+  `# nmax`, `# spin_axis sx sy sz | n/a`), then rows of 39 columns (`numpy.genfromtxt`, `#` comments,
+  literal `NaN`): 1 pair, 2-3 cluster i/j, 4-5 types, 6-11 actual r_i/r_j, 12-17 (see §0.2 note 1),
+  18-26 T row-major, 27 J, 28-30 D, 31-39 A. Convention `H = −Σ_{i≠j} e_i·T_ij·e_j` over ordered pairs,
+  `T = J·1 + A + S(D)`, `S(D)_ab = −ε_abc D_c`. Validity: `T_ab` valid iff `a, b ⊥ ŝ`; `D_c` iff `c ∥ ŝ`.
+* `cluster_map.out`: index, iz, label, symbol, `cr_eq`(3), `cr`(3), is_inclu, is_local, is_displaced,
+  has_site_strux, num, n1 n2 n3.
+* `report.out`: last line `rslmto finished: status=ok slc_mode=<m> converged=<T|F|n/a>`; `slc …`
+  diagnostic lines (Hermiticity residual, sECA Madelung shift).
+* `fermi.out` (host/host_axis with `keep_input`): `# fermi (Ry)` + one value. The log line
+  `Free Fermi energy: <x>` is the fallback.
+
+### 2.6 Units and sign conventions inside RS-utils
+
+* `T` and `Γ` keep the RS-LMTO convention (mRy; `H = −Σ_{i≠j}`, both orientations of each bond).
+* Γ is reported in **mRy/Å**: `Γ = (T(+u ê) − T(−u ê)) / (2 u · alat)` with `u` in alat.
+* DM-like vector (paper convention): `𝒟^{γμ}_{ijk} = ½ Σ_{αβ} ε_{αβγ} Γ^{αβμ}_{ijk}`, i.e.
+  `𝒟^{z,μ} = ½(Γ^{xyμ} − Γ^{yxμ})` (paper, Sec. IV A 2). Note `𝒟 = −∂D_rslmto/∂u` because
+  `S(D)_ab = −ε_abc D_c` (Q2).
+* Symmetric anisotropic part `Γ^{z,μ}_{sym} = ½(Γ^{xyμ} + Γ^{yxμ})`; nonlocal anisotropy
+  `𝒦^μ_{ijk} = ½(Γ^{xxμ} − Γ^{yyμ})`; Heisenberg-like part `½(Γ^{xxμ} + Γ^{yyμ})` for ŝ = z.
+
+---
+
+## 3. Module layout (`rsutil/slc/`)
+
+```text
+rsutil/slc/
+  __init__.py      public API
+  config.py        SLCConfig (frozen, validated, to_dict/from_dict, scientific hash)
+  symmetry.py      crystal + magnetic symmetry, SQA selection, site orbits, displacement specs,
+                   tensor transformation laws, inner/outer unfolding
+  generator.py     stage preparation, advance, deck writing, Slurm rendering (HT helpers reused)
+  parser.py        jtens/cluster_map/report/fermi parsers, job status, measured-block extraction
+  tensor.py        SLCTensor: finite differences, linearity audit, unfolding, pair symmetry, ASR, validate
+  analysis.py      D_q, K_{k,k'}, B_μκ, B'_μκ with Λ extrapolation, magnetic Grüneisen γ_m
+  export.py        HDF5 save/load, UppASD export, text validation report
+```
+
+### 3.1 `config.py`
+
+```python
+@dataclass(frozen=True)
+class SLCConfig:
+    mode: str = "sECA"                    # "sECA" | "ECA"
+    soc: bool = False
+    noncollinear: bool = False            # v1: True raises NotImplementedError
+    amplitudes: tuple[float, ...] = (0.01,)
+    amplitude_unit: str = "alat"          # "alat" | "angstrom"
+    use_neg_u_symmetry: bool = False      # allow dropping −u when neg_u_equivalent
+    one_sided: bool = False               # forward differences against the reference
+    pair_cutoff: float = 1.0              # alat, |r_ij|
+    site_cutoff: float = 1.0              # alat, |r_ik|, |r_jk|
+    include_onsite: bool = False
+    eca_radius: float = 0.0               # alat; inclu = sites within this radius of k (ECA)
+    sqa_axes: tuple[tuple[float,float,float], ...] | None = None   # override outer layer
+    magnetic_signs: tuple[int, ...] | None = None                  # σ per basis site (+1/−1/0)
+    symprec: float = 1e-5; mag_symprec: float = 1e-3
+    rslmto: Mapping[str, Any] = {recur, intersite_mode, exchange_integration, lld, hoh,
+                                 strux_backend, local_radius, nstep, beta, ...}
+    rslmto_commit: str | None = None
+```
+
+Data structures carry a full spin frame (`MagneticReference` with per-site unit vectors) so that a later
+noncollinear version can replace the collinear `σ_i ŝ` construction without changing the containers.
+
+### 3.2 `symmetry.py` — two-layer architecture
+
+Crystal input: `SLCCrystal(lattice (Å, rows), frac positions, species ids, labels, signs σ_i)`, built
+from `lattice.nml`/`input.nml` (`build_rs_structure`) plus magnetic signs (config or host moments).
+
+**Outer layer (crystallographic, `spglib.get_symmetry_dataset`).** `G` is the space group of the atomic
+structure. Only the subgroup `G_σ = {g ∈ G : σ_{g(i)} = ε_g σ_i ∀i, ε_g = ±1}` may map one collinear
+reference onto another (for FM `G_σ = G`; for AFM it keeps operations that swap the sublattices
+globally). For `g ∈ G_σ` the reference with moments `σ_i ŝ` maps to `ε σ_i (det R) R ŝ`, and because
+`E({e}) = E({−e})`, `T^{(−c)} = T^{(c)}`; hence the LKAG tensor computed at axis ŝ gives the tensor at
+axis `R ŝ` by `R T Rᵀ`. A computation at axis ŝ fixes the bilinear form on the plane `⊥ ŝ` (4 numbers).
+The SQA set is chosen greedily from `[z, x, y]` such that, for every crystallographic orbit
+representative `k`, the planes `⊥ R ŝ` over `g ∈ G_σ` with `g(k) = k` (site group) give rank 9 for the
+3×3 spin block. This yields 1 axis for cubic, 2 for tetragonal/hexagonal/trigonal (in-plane images at
+60°/120° supply `xz`), 3 for orthorhombic and lower. `soc=False`: 1 axis (`[0,0,1]`), spin block
+isotropic. For each computed axis the coset operations that map it onto other axes are stored.
+
+**Inner layer (magnetic, `spglib.get_magnetic_symmetry`, axial moments).** For each computed axis ŝ:
+magnetic cell with moments `σ_i ŝ`; `M(ŝ) = {(R, t, θ)}`. Sites are partitioned into `M(ŝ)` orbits (one
+representative per orbit); the magnetic site group `M_k = {g ∈ M(ŝ) : g(k) = k mod lattice}` selects a
+minimal set of displacement directions (candidates in order x, y, z, then ⟨110⟩, ⟨111⟩, lattice vectors)
+whose images `{R ê}` span ℝ³ (`d ≤ 3`). For `soc=False` the inner layer uses `G_σ` (spin decoupled).
+Each `DisplacementSpec(sqa_id, site, direction, neg_u_equivalent, multiplicity)` flags `neg_u_equivalent`
+when some `g ∈ M_k` has `R ê = −ê`. The `−u` job is generated unless `use_neg_u_symmetry=True` and the
+flag is set.
+
+**Transformation laws.** `u' = R u` (polar), `m' = θ (det R) R m` (axial), so for every `g`
+(`θ² = (det R)² = 1`): `Γ_{g(i)g(j)g(k)}^{α'β'μ'} = R_{α'α} R_{β'β} R_{μ'μ} Γ_{ijk}^{αβμ}` and the DM-like
+vector `𝒟^{γ'μ'} = (det R) R_{γ'γ} R_{μ'μ} 𝒟^{γμ}`. Both paths are implemented and tested against each
+other (Moriya's rules follow).
+
+**Unfolding.** Inner: for each axis and each target key `(k, i, j)` in an `M(ŝ)` orbit, least squares
+over `g ∈ M(ŝ)` gives the transverse spin block × all three `μ`. Outer: for each target key, least
+squares over the images `R T Rᵀ` of the inner results from all computed axes (via `G_σ`) gives the full
+9 spin components × 3 `μ`. Rank deficits raise `SymmetryCoverageError`. Keys are k-centric:
+`(k_basis; i_basis, R_i; j_basis, R_j)` with `k` in the home cell; `tensor.py` converts to
+i-centric keys for sums over `k`.
+
+### 3.3 `generator.py`
+
+`prepare_slc_stage(host_dir, config, destination)` → reads the host, builds the `SymmetryPlan`,
+writes `slc_manifest.json`, `slc_symmetry.json` and the phase-1 jobs. `advance_slc_stage(stage)`
+materializes downstream jobs whose parents are `converged`, copying parent files with hashes.
+`render_slc_slurm(stage, phase, …)` writes a run list + array script with the HT wrapper (execution
+evidence). `write_deck(...)` produces deterministic `input.nml` text (own emitter, §2.2).
+
+### 3.4 `parser.py`
+
+`parse_jtens`, `parse_cluster_map`, `parse_report_status`, `read_fermi`, `job_status`,
+`collect_measurements(stage)` → `MeasuredBlock(sqa_id, site_k, direction, sign, amplitude, pair_key,
+T (3×3, NaN-masked), J, positions)` plus structured status reports (`converged | missing | running |
+failed | not_converged | invalid`).
+
+### 3.5 `tensor.py`
+
+`SLCTensor` holds k-centric keys, `Γ` arrays `(n, 3, 3, 3)`, positions (Å), provenance, diagnostics.
+Methods: `from_measurements` (central / forward differences, polynomial linearity audit with R² and
+quadratic/linear ratio), `unfold`, `symmetrize_pairs` (`Γ_ijk^{αβμ} ← ½(Γ_ijk^{αβμ} + Γ_jik^{βαμ})`),
+`asr_residual` (`Δ_ij = Σ_k Γ_ijk`, always stored), `enforce_asr("uniform" | "self_site")`, `dm_vector`,
+`symmetric_anisotropic`, `heisenberg`, `validate()` (Moriya-forbidden components on the raw data,
+ASR > 5 % warning, centrosymmetric `Re/Im D_q < 1 %`).
+
+### 3.6 `analysis.py`
+
+`dm_fourier(t, q)` (paper Eq. 10), `nonlocal_anisotropy_fourier(t, k, k')`, `magnetoelastic_B`,
+`magnetoelastic_Bprime` (paper Eqs. 9, B9-B10, attenuation `e^{−Λ r̄}`, polynomial extrapolation
+Λ → 0), `magnetic_gruneisen` (`γ_m ≈ −J'_0 a / (3 J_0)`), unit helpers (mRy/Å ↔ J/m).
+
+### 3.7 `export.py`
+
+`save_hdf5/load_hdf5` (keys, Γ, positions, lattice, symmetry tables, config, manifest, diagnostics,
+schema `rsutil-slc-tensor-v1`), `write_uppasd_mml` (UppASD-style spin-lattice coupling file + header),
+`validation_report(t)` (plain text).
+
+---
+
+## 4. Workflow defaults (v1)
+
+| setting | default | reason |
+|---|---|---|
+| mode | sECA | cheap; ECA available on identical decks |
+| amplitudes | (0.01,) alat | paper; linear regime (paper Fig. 1) |
+| differences | central ±u | cancels O(u²) (measured antisymmetry error 2-30 % at 0.01 alat) |
+| recursion | Chebyshev one-shot, moments | axis-invariant and smooth (upstream §7) |
+| `lld` | required in config | not converged at 100 for bcc Fe |
+| `hoh` | required in config | changes Γ by ≈4× |
+| `strux_backend` | legacy | Hermiticity robust (upstream caveat 7.5) |
+| `local_radius` | 0 (automatic) | identical for reference and displaced runs since `disp_site ∈ inclu` |
+
+---
+
+## 5. Validation plan
+
+* Unit tests without Fortran: symmetry counts (bcc Fe, L1₀ FePt, AFM, P1), transformation-law
+  consistency, exact round-trip unfolding (1e-12), deck/manifest round-trip, parser on mocked outputs,
+  synthetic `J(r)` models for derivatives, ASR and `B'` convergence, HDF5 round-trip.
+* Integration (manual, outside CI): reproduce upstream §6 for bcc Fe (sECA, hoh T: Γ^{xx,x} = +2.017
+  mRy/Å at `lld=20` block; Chebyshev route with an `lld` scan).
+
+---
+
+## 6. Open questions and edge cases (to confirm before production)
+
+* **Q1 – jtens equilibrium columns.** `write_jtens_row` writes `cr` into columns 12-17 (should be
+  `cr_eq`). RS-utils works around it (pair number + `cluster_map.out`); fix upstream.
+* **Q2 – absolute DM sign and factor of A.** Upstream caveat 7.2: not checked against an independent
+  code; the kernel expansion suggests `A` may be half the symmetric part. RS-utils stores `T` as
+  written and converts to the paper's `𝒟` (`𝒟^z = ½(Γ^{xy}−Γ^{yx}) = −∂D_z/∂u`). Needs one cross-check
+  (e.g. against SPR-KKR or a supercell DM calculation).
+* **Q3 – double counting.** RS-LMTO: `H = −Σ_{i≠j}` over ordered pairs; the paper's Eq. (1) carries a
+  ½. bcc Fe magnitudes agree without a factor 2 (1.256 mRy vs 1.31 mRy), so the paper's ½ is treated as
+  notational. Confirm, because `B'` and `γ_m` scale with it.
+* **Q4 – AFM/ferrimagnet moments with nsp=4.** Is a down sublattice represented by `mom = −ŝ` or by
+  `mom = ŝ` and a negative spin polarization in the potential? v1 keeps `mom = ŝ` and the host
+  potential's polarization; `magnetic_signs` are read from the config (host moments as fallback).
+* **Q5 – on-site pairs.** `B_μκ` (paper Eq. B10) needs `Γ_iik` (on-site tensor). Does `pair_ri = pair_rj`
+  give the on-site LKAG tensor in `jtens.out`? Until confirmed, `include_onsite=False` and `B_μκ` is
+  computed only when on-site data exist.
+* **Q6 – sum over α in B'.** Eq. (B9) sums `Γ^{ααμ}` over α, which for an isotropic tensor gives 3×
+  the Heisenberg derivative. v1 uses the Heisenberg-like part (`spin_trace="heisenberg"`) and offers
+  `"trace"`; confirm the intended normalization.
+* **Q7 – ECA–sECA gap** (12-35 % upstream vs 3-5 % in the paper) and the unmet strict SCF criterion of
+  the ECA runs: needs analysis before ECA results are used quantitatively.
+* **Q8 – UppASD format.** The spin-lattice coupling input of UppASD's SLD module is written as a
+  documented text file (`i j k`, bond vectors in lattice units, 27 couplings or 3 for `mml_diag`);
+  confirm column order and sign/normalization (`mml_scale`) against the UppASD reader.
+* **Q9 – Spin-axis dependence.** Combining axes assumes `T` is independent of the reference direction
+  (standard LKAG/Udvardi practice). The outer layer averages components obtained from several axes
+  (e.g. `xx` from ŝ = y and ŝ = z) and reports their spread as a diagnostic of this assumption.
+* **Q10 – host axis runs.** For `soc=True`, RS-utils generates one bulk `nsp=4` SCF per axis from the
+  user's host. If the user's host is already `nsp=4` at an axis, `reuse_host_axis` skips that job.
+* **Edge cases handled:** displaced neighbour crossing `sqrt(r2)` (fatal upstream: choose `r2` away from a
+  shell; RS-utils checks `|u|` against the distance of the nearest shell to `sqrt(r2)`); labels ≤ 8
+  characters; pairs ≤ 100000; `ndisp ≤ 64` (v1 uses 1); sites with `σ = 0` (empty spheres, nonmagnetic
+  atoms) are kept as displacement sites but their pairs only enter through `T` of magnetic sites.
