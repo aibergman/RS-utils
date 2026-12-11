@@ -440,7 +440,7 @@ schema `rsutil-slc-tensor-v1`), `write_uppasd_mml` (UppASD-style spin-lattice co
 ## 7. Implementation notes (v1, as built)
 
 * Modules and tests: `rsutil/slc/{config,symmetry,generator,parser,tensor,analysis,export,cli}.py`;
-  `tests/test_slc_symmetry.py` (20), `tests/test_slc_io.py` (13), `tests/test_slc_tensor.py` (9).
+  `tests/test_slc_symmetry.py` (20), `tests/test_slc_io.py` (16), `tests/test_slc_tensor.py` (9).
   `tests/slc_fake.py` is a stand-in for RS-LMTO that writes `jtens.out`, `cluster_map.out`,
   `report.out`, `fermi.out` and type files from an analytic, symmetry-consistent tensor model
   (Heisenberg `J(r)`, three-site DM, pseudo-dipolar `A`) and is used for end-to-end tests including the
@@ -463,3 +463,41 @@ schema `rsutil-slc-tensor-v1`), `write_uppasd_mml` (UppASD-style spin-lattice co
   Λ grid approaches 0 (test), so the grid is a user choice to be converged for real data.
 * `γ_m` uses `a J'_0 = Σ_j Σ_k Γ^{iso}_{0jk}·(r_k − r_0)` (homogeneous dilation) and `J_0` from the
   reference runs' equilibrium `J` within `pair_cutoff`; `approximation="two_body"` keeps `k ∈ {0, j}`.
+* Convergence policy: `advance`/`collect` use only `converged` runs unless `--accept-not-converged` is
+  given. Even then a `converged=F` run is used only if its mixing residual (per-step `Diff` from
+  `rslmto.log`, else `Total RMS Diff` of `report.out`) ends ≤ `1e-6` and ≤ 10× its minimum along the
+  run (`parser.scf_acceptance`); accepted runs are listed in the manifest (`accepted_parents`) and in
+  `diagnostics["accepted_not_converged"]`. See §8 for why the growth criterion is needed.
+
+## 8. Reproduction: bcc Fe with rslmtoasa `bd217c7`
+
+Setting of `tests/validation/val_slc_fe.py` upstream: bcc Fe, `alat = 2.8612 Å`, `nsp = 2` (collinear,
+SOC, axis z), `recur = 'block'`, `lld = 20`, legacy strux (`rc 80`, `ct 3.0`, `r2 9.0`), `u = 0.01 alat`
+along x on the origin, bonds b1 = (½,½,½), b2 = (−½,½,½). Host: bulk SCF (60 steps) per `hoh`.
+RS-utils stage: `amplitudes (0.01,)`, `pair_cutoff 1.0`, `site_cutoff 0.87`, `eca_radius 0.87` (origin +
+8 NN), rslmto `{lld 20, nsp 2, recur block, strux_backend legacy}`. Γ in mRy/Å.
+
+| quantity | upstream | upstream deck, this build | RS-utils workflow |
+|---|---|---|---|
+| E_F hoh F / T (Ry) | −0.069559 / −0.085291 | — | −0.069559 / −0.085291 |
+| sECA J1 hoh F / T | 0.704457 / 1.256180 | 0.704457 / — | 0.704470 / 1.256205 |
+| sECA Γ^{xx,x} b1, hoh F | +0.511355 | +0.511355 | +0.511378 (unfolded +0.511378) |
+| sECA Γ^{xx,x} b2, hoh F | −0.511354 | −0.511354 | −0.511378 |
+| sECA Γ^{xx,x} b1 / b2, hoh T | +2.017201 / −2.020675 | — | +2.017265 / −2.020715 (unfolded 2.019075) |
+| ECA Γ^{xx,x} b1, hoh F | +0.689984 | +0.690039 (final Diff 5.8e-7) | displaced runs diverge (5e-3): refused; host-start rerun pending |
+| ECA hoh T | +2.260730 | u=0 run diverges (NaN) | reference diverges (NaN): refused |
+
+* sECA: the ~5e-5 relative offset comes from the reference run (newclubulk route with frozen
+  parameters, which differ from the upstream deck's by ~1e-10); the binary reproduces upstream exactly.
+* Validation, sECA hoh F: passes; `asr_relative` 0.23 (warning). The ASR residual is entirely the
+  antisymmetric (DM-like) part: with `site_cutoff 0.87` only `k ∈ {i, j}` enter for NN bonds, and the
+  three-site DM needs `k ≠ i, j`. Production runs need a larger `site_cutoff`.
+* Validation, sECA hoh T: `moriya_forbidden_dm` fails (4.7e-4) and `raw_symmetry` warns (5e-4): the
+  block recursion with `hoh` breaks b1 ↔ −b2 by 3.4e-3 (upstream caveat 7.1). The check catches it.
+* ECA: the 9-site impurity SCF (Broyden, β 0.1, 40 steps, `conv_thr 5e-9`) never reaches `converged=T`.
+  hoh F: the upstream ±u runs (started from the host) decay to ~6e-7; the workflow's displaced runs
+  (started from the reference output, Diff 2e-8) follow almost the same path to ~1e-5 at step 20 and
+  then grow to 5e-3 — accepting them gave Γ = 2.216 while `validate()` still passed, which motivated
+  the residual gate above. hoh T: the u=0 run grows from 7.5e-6 by ×1.1–1.4 per step to 0.1 and ends
+  with NaN fields, identically for the upstream deck. Linear mixing (β 0.05) is stable for hoh F but
+  slow (×0.97 per step, 1.9e-5 after 60 steps). (hoh T with linear mixing: pending.)
