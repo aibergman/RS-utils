@@ -1625,8 +1625,10 @@ def run_impurity_prepare(args):
             ImpuritySpec(
                 xyz=args.xyz,
                 scf_radius=args.scf_radius,
+                scf_shells=args.scf_shells,
                 self_steps=args.self_steps,
                 mixing_beta=args.mixing_beta,
+                mixtype=args.mixtype,
             ),
         )
     except (FileNotFoundError, FileExistsError, ValueError, RuntimeError, OSError) as exc:
@@ -1638,7 +1640,7 @@ def run_impurity_prepare(args):
     print(f"  Impurity sites:        {manifest['impurity_sites']}")
     print(f"  Grown host sites:      {manifest['grown_host_sites']}")
     print(f"  Self-consistent sites: {manifest['nclu']}")
-    print(f"  SCF growth radius:     {manifest['scf_radius_angstrom']:.3f} Å")
+    print(f"  SCF growth radius:     {manifest['scf_radius_angstrom']:.3f} Å ({manifest['scf_shells']} shell(s))")
     print(f"  Fixed Fermi level:     {manifest['fermi']:.8f}")
     print(f"  Preprocessing:         {manifest['pre_processing']}")
     return 0
@@ -1709,9 +1711,9 @@ def add_impurity_setup_arguments(parser):
     parser.add_argument("--host", required=True, help="Converged bulk or surface calculation directory")
     parser.add_argument("--xyz", required=True, help="Standard XYZ file listing impurity element symbols and positions in Å")
     parser.add_argument("--output", required=True, help="New impurity calculation directory")
-    parser.add_argument("--scf-radius", type=float, default=0.0, help="Also make host sites within this radius (Å) self-consistent; default 0 adds no surrounding sites")
-    parser.add_argument("--self-steps", type=int, default=100, help="Impurity SCF steps (default: 100)")
-    parser.add_argument("--mixing-beta", type=float, default=0.1, help="Impurity mixing beta (default: 0.1)")
+    from .impurity_cli import add_zone_arguments
+
+    add_zone_arguments(parser)
 
 
 def run_cif_convert(args):
@@ -2977,6 +2979,10 @@ Examples:
     from .slc.cli import create_slc_parser
 
     create_slc_parser(subparsers)
+
+    from .impurity_cli import create_impurity_parser
+
+    create_impurity_parser(subparsers)
 
     # Existing flags for backward compatibility
     parser.add_argument(
