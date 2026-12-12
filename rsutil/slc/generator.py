@@ -851,7 +851,8 @@ def _materialize(
             "self": {"nstep": nstep},
             "mix": {"beta": float(config["rslmto"]["mix_beta"]), "mixtype": str(config["rslmto"]["mixtype"])},
             "hamiltonian": {"hoh": bool(config["rslmto"]["hoh"])},
-            "energy": {"fermi": fermi},
+            # pinned like rsutil.impurity: an explicit bulk fix_fermi = .false. must not leak in
+            "energy": {"fermi": fermi, "fix_fermi": True},
         }
         labels = list(host.labels) + [item["label"] for item in family["inclu"]]
         files["input.nml"] = render_input(

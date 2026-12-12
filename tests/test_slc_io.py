@@ -154,6 +154,7 @@ def test_displaced_jobs_branch_independently_from_the_reference(host, tmp_path):
         changed = {line.split("=")[0].strip() for line in set(deck.splitlines()) ^ set(reference_deck)}
         # identical cluster, pairs, contour, recursion: only the displacement and the mode differ
         assert changed == {"disp_vec(1, :)", "slc_mode", "pre_processing", "nstep"}
+        assert _value(deck, "fix_fermi") == ".true."
     assert sorted({job["u_alat"] for job in displaced}) == [0.005, 0.01, 0.015]
 
 
