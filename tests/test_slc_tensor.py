@@ -26,14 +26,14 @@ from rsutil.slc.parser import collect_measurements
 from rsutil.slc.symmetry import MeasuredDerivative, dm_from_gamma, swap_key
 from rsutil.slc.tensor import SLCIncompleteError, SLCTensor, pair_id
 
-from .slc_fake import TensorModel, analytic_heisenberg_gamma, environment, run_phase, write_bcc_fe_host
+from .slc_fake import A_FE, TensorModel, analytic_heisenberg_gamma, environment, run_phase, write_bcc_fe_host
 
 MODEL = TensorModel()
 
 
-def _stage(tmp_path: Path, **overrides):
-    host = write_bcc_fe_host(tmp_path / "host")
-    values = {"pair_cutoff": 1.0, "site_cutoff": 1.2, "rslmto": {"lld": 100, "hoh": True}}
+def _stage(tmp_path: Path, soc: bool = False, **overrides):
+    host = write_bcc_fe_host(tmp_path / "host", nsp=4 if soc else 1)
+    values = {"bond_cutoff": 1.0 * A_FE, "displacement_cutoff": 1.2 * A_FE}
     values.update(overrides)
     prep = prepare_slc_stage(host, SLCConfig(**values), tmp_path / "slc")
     crystal = read_host(host).crystal
@@ -206,7 +206,7 @@ def test_asr_warning_and_enforcement(tmp_path):
 
 def test_incomplete_stage_is_reported(tmp_path):
     host = write_bcc_fe_host(tmp_path / "host")
-    prep = prepare_slc_stage(host, SLCConfig(pair_cutoff=1.0, site_cutoff=1.2, rslmto={"lld": 100, "hoh": True}), tmp_path / "slc")
+    prep = prepare_slc_stage(host, SLCConfig(bond_cutoff=1.0 * A_FE, displacement_cutoff=1.2 * A_FE), tmp_path / "slc")
     run_phase(prep.stage_root, "reference", MODEL, read_host(host).crystal)
     advance_slc_stage(prep.stage_root)
     with pytest.raises(SLCIncompleteError, match="not converged"):

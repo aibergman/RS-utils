@@ -290,7 +290,7 @@ class SLCTensor:
         crystal = SLCCrystal.from_dict(symmetry["crystal"])
         plan = build_symmetry_plan(
             crystal,
-            soc=config.soc,
+            soc=bool(manifest.get("soc", False)),
             symprec=config.symprec,
             mag_symprec=config.mag_symprec,
             sqa_axes=[axis["axis"] for axis in symmetry["axes"]],
@@ -319,8 +319,8 @@ class SLCTensor:
         tensor = cls.from_series(
             series,
             plan,
-            pair_cutoff=config.pair_cutoff * crystal.alat,
-            site_cutoff=config.site_cutoff * crystal.alat,
+            pair_cutoff=config.bond_cutoff,
+            site_cutoff=config.displacement_cutoff,
             include_onsite=config.include_onsite,
             one_sided=config.one_sided,
             provenance=provenance,

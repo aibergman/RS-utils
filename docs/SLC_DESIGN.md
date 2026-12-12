@@ -268,27 +268,38 @@ rsutil/slc/
 
 ### 3.1 `config.py`
 
+Schema `rsutil-slc-config-v2`.  Solver settings are **not** configured here: every embedded run inherits
+`nsp` (and with it SOC), `lld`, `recur`, `hoh`, `ccor`, `strux_backend`, … from the host deck (§9), so
+an impurity run always matches its host.  `SLCConfig.from_dict` names the replacement of every removed
+v1 key (`soc`, `rslmto`, `pair_cutoff`, `site_cutoff`, `eca_radius`, `noncollinear`, `reuse_host_axis`).
+
 ```python
 @dataclass(frozen=True)
 class SLCConfig:
     mode: str = "sECA"                    # "sECA" | "ECA"
-    soc: bool = False
-    noncollinear: bool = False            # v1: True raises NotImplementedError
+    texture: str = "collinear"            # anything else raises NotImplementedError
     amplitudes: tuple[float, ...] = (0.01,)
     amplitude_unit: str = "alat"          # "alat" | "angstrom"
     use_neg_u_symmetry: bool = False      # allow dropping −u when neg_u_equivalent
     one_sided: bool = False               # forward differences against the reference
-    pair_cutoff: float = 1.0              # alat, |r_ij|
-    site_cutoff: float = 1.0              # alat, |r_ik|, |r_jk|
+    bond_cutoff: float = 2.9              # Å, |r_j − r_i| of the bonds whose T is differentiated
+    displacement_cutoff: float = 2.9      # Å, |r_k − r_i|, |r_k − r_j| of the displaced atom k
     include_onsite: bool = False
-    eca_radius: float = 0.0               # alat; inclu = sites within this radius of k (ECA)
+    scf_radius: float = 0.0               # Å, ECA zone around k (as rsutil.impurity)
+    scf_shells: int = 0                   # or: neighbour shells around k
     sqa_axes: tuple[tuple[float,float,float], ...] | None = None   # override outer layer
     magnetic_signs: tuple[int, ...] | None = None                  # σ per basis site (+1/−1/0)
     symprec: float = 1e-5; mag_symprec: float = 1e-3
-    rslmto: Mapping[str, Any] = {recur, intersite_mode, exchange_integration, lld, hoh,
-                                 strux_backend, local_radius, nstep, beta, ...}
+    embedded: Mapping[str, Any] = {self_steps: 40, mixing_beta: None, mixtype: None,
+                                   host_axis_steps: 60, local_radius: 0.0,
+                                   intersite_mode: None, exchange_integration: None}
     rslmto_commit: str | None = None
 ```
+
+`None` in `embedded` keeps the host's value.  SOC follows the host's `nsp` (1, 3: without; 2, 4: with):
+an nsp=2 host (axis fixed to +z) serves a plan whose only axis is z; when the plan needs x or y (moments
+along x or y need nsp > 2) every axis gets a derived nsp=4 bulk run (`host_axis`, only `nsp` and `mom`
+changed); an nsp=4 host is reused for the axis its `&par mom` points along.
 
 Data structures carry a full spin frame (`MagneticReference` with per-site unit vectors) so that a later
 noncollinear version can replace the collinear `σ_i ŝ` construction without changing the containers.
@@ -376,10 +387,9 @@ schema `rsutil-slc-tensor-v1`), `write_uppasd_mml` (UppASD-style spin-lattice co
 | mode | sECA | cheap; ECA available on identical decks |
 | amplitudes | (0.01,) alat | paper; linear regime (paper Fig. 1) |
 | differences | central ±u | cancels O(u²) (measured antisymmetry error 2-30 % at 0.01 alat) |
-| recursion | Chebyshev one-shot, moments | axis-invariant and smooth (upstream §7) |
-| `lld` | required in config | not converged at 100 for bcc Fe |
-| `hoh` | required in config | changes Γ by ≈4× |
-| `strux_backend` | legacy | Hermiticity robust (upstream caveat 7.5) |
+| solver settings | the host's | an embedded run must match its host (§9) |
+| ECA zone | `scf_shells`/`scf_radius` | same semantics and code as `rsutil.impurity` |
+| ECA mixing | the host's unless `embedded.mixtype/mixing_beta` | bcc Fe ECA: Broyden β 0.1 diverges; linear needs β ≲ 0.08 (§8) |
 | `local_radius` | 0 (automatic) | identical for reference and displaced runs since `disp_site ∈ inclu` |
 
 ---
@@ -523,3 +533,27 @@ RS-utils stage: `amplitudes (0.01,)`, `pair_cutoff 1.0`, `site_cutoff 0.87`, `ec
   outcome depends on 1e-8 differences in the starting point. ECA production needs a stable mixer
   (`rslmto.mixtype = 'linear'`, small `mix_beta`, many more steps via `nstep_eca`) or a fix of the
   Broyden history in rslmtoasa; the residual gate keeps diverged runs out of the tensor either way.
+
+## 9. Embedded runs shared with `rsutil.impurity`
+
+SLC reference/displaced runs and ordinary impurity runs are the same kind of calculation (an embedded
+cluster, `calctype = 'I'`) and are built by one package, `rsutil.embedding`:
+
+| module | role |
+|---|---|
+| `host` | converged hosts: bulk `B` (`newclubulk`), surface `S` (`newclusurf`, rebuilds the surface from the inherited `&lattice` keys), layered `L` (read, refused for embedding: rslmtoasa has no cluster route for `buildinterface` yet) |
+| `deck` | `input.nml` = host deck + embedding keys only (`calctype`, `pre_processing`, `ntype`, `nclu`, `ct`, `inclu`, labels, `fix_fermi`, `nstep`, mixing); labels `<El>-I###` impurity, `<El>-G###` zone, `<El>-K###` displaced |
+| `zone` | self-consistent zone by `scf_radius` (Å) or `scf_shells`, empty spheres skipped; expansion test of the outer shell against the host |
+| `scf` | completion line, residual history, acceptance gate, per-site moments/charges |
+| `stage` | file-based job states, execution evidence, Slurm arrays |
+
+`rsutil impurity prepare|advance|render-slurm|status|collect` is the impurity stage on top of it.  With
+`--expand` the zone grows one shell at a time (restarting from the previous potentials, the new shell
+from the host) until the outermost shell's moments and charges match the host within
+`--moment-tolerance`/`--charge-tolerance` (defaults 0.01 μB, 0.005 e) or `--max-shells` is reached;
+frozen host types without reference values (bulk types of a surface host) are skipped in the test.
+
+SLC ECA zones use the same selection but no automatic expansion: a displacement of 0.01 alat perturbs
+moments by ~10⁻⁴ μB, so a moment criterion says nothing about whether Γ is converged.  The quantity to
+converge is Γ itself; run stages with `scf_shells = 1, 2, …` (different stage identities) and compare
+them with `rsutil.slc.analysis.compare_tensors`.

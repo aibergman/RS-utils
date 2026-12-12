@@ -95,11 +95,16 @@ TYPE_FILE = """&element
 """
 
 
-def write_bcc_fe_host(path: Path, *, nsp: int = 1, r2: float = 9.0, moment: float = 2.2) -> Path:
+def write_bcc_fe_host(
+    path: Path, *, nsp: int = 1, r2: float = 9.0, moment: float = 2.2, mom: Sequence[float] | None = None
+) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     (path / "input.nml").write_text(HOST_INPUT.format(alat=A_FE, r2=r2, nsp=nsp))
     (path / "lattice.nml").write_text(HOST_LATTICE)
-    (path / "Fe_out.nml").write_text(TYPE_FILE)
+    type_file = TYPE_FILE
+    if mom is not None:
+        type_file = type_file.replace(" lmax = 2\n", " lmax = 2\n mom = " + ", ".join(f"{value:.1f}" for value in mom) + "\n")
+    (path / "Fe_out.nml").write_text(type_file)
     (path / "report.out").write_text(f" Spin moment of atom 1: {moment:.6f}\n")
     return path
 

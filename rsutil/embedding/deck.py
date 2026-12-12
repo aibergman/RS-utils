@@ -115,12 +115,17 @@ def embedded_input(
     mixtype: str | None = None,
     keep_input: bool = True,
     post_processing: str | None = None,
+    pre_processing: str | None = None,
     size_items: Sequence[tuple[str, Any]] = (),
     array_items: Sequence[tuple[str, Any]] = (),
     control: Mapping[str, Any] | None = None,
     fermi: float | None = None,
 ) -> str:
-    """``input.nml`` of an embedded run (see the module docstring)."""
+    """``input.nml`` of an embedded run (see the module docstring).
+
+    ``pre_processing`` overrides the host's embedding route (e.g. ``'none'``
+    for frozen-parameter sECA runs).
+    """
 
     if not sites:
         raise HostError("an embedded run needs at least one cluster site")
@@ -140,7 +145,7 @@ def embedded_input(
     if mixtype is not None:
         mix["mixtype"] = str(mixtype)
     overrides = {
-        "calculation": {"pre_processing": host.embed_preprocessing, "post_processing": post_processing},
+        "calculation": {"pre_processing": pre_processing or host.embed_preprocessing, "post_processing": post_processing},
         "control": control_items,
         "self": {"nstep": int(nstep)},
         "mix": mix,

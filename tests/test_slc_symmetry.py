@@ -74,27 +74,25 @@ def directions(plan, sqa_id):
 
 
 # --------------------------------------------------------------------------- config
-def test_config_requires_explicit_lld_and_hoh_and_reserves_noncollinear():
-    with pytest.raises(SLCConfigError, match="lld"):
-        SLCConfig()
+def test_config_round_trips_and_reserves_noncollinear_textures():
     with pytest.raises(NotImplementedError):
-        SLCConfig(noncollinear=True, rslmto={"lld": 100, "hoh": True})
-    config = SLCConfig(soc=True, amplitudes=(0.015, 0.005, 0.01), rslmto={"lld": 100, "hoh": True})
+        SLCConfig(texture="noncollinear")
+    config = SLCConfig(mode="ECA", scf_shells=1, amplitudes=(0.015, 0.005, 0.01), embedded={"mixtype": "linear", "mixing_beta": 0.07})
     assert config.amplitudes == (0.005, 0.01, 0.015)
-    assert config.nsp == 4
-    assert config.rslmto["recur"] == "chebyshev"
+    assert config.embedded["self_steps"] == 40 and config.embedded["mixtype"] == "linear"
+    assert config.zone_policy().scf_shells == 1
     assert SLCConfig.from_dict(config.to_dict()).to_dict() == config.to_dict()
     assert config.identity_hash() == SLCConfig.from_dict(config.to_dict()).identity_hash()
 
 
 def test_config_negative_u_policy():
-    central = SLCConfig(rslmto={"lld": 50, "hoh": False})
+    central = SLCConfig()
     assert central.signs_for_displacement(True) == (1, -1)
-    halved = SLCConfig(use_neg_u_symmetry=True, rslmto={"lld": 50, "hoh": False})
+    halved = SLCConfig(use_neg_u_symmetry=True)
     assert halved.signs_for_displacement(True) == (1,)
     assert halved.signs_for_displacement(False) == (1, -1)
     with pytest.raises(SLCConfigError):
-        SLCConfig(use_neg_u_symmetry=True, one_sided=True, rslmto={"lld": 50, "hoh": False})
+        SLCConfig(use_neg_u_symmetry=True, one_sided=True)
 
 
 # --------------------------------------------------------------------------- bcc Fe
@@ -116,7 +114,7 @@ def test_bcc_fe_with_soc_needs_z_axis_and_two_displacements():
     assert sum(op.theta == -1 for op in plan.inner_ops["z"]) == 8
     # inversion is in M_k, so -u is equivalent to +u, but it is not dropped by default
     assert all(spec.neg_u_equivalent for spec in plan.displacement_specs())
-    assert SLCConfig(rslmto={"lld": 1, "hoh": True}).signs_for_displacement(True) == (1, -1)
+    assert SLCConfig().signs_for_displacement(True) == (1, -1)
     # cubic: the coset operations move z onto x and y
     assert {item["image_name"] for item in plan.axes[0].coset_ops} == {"x", "y"}
 

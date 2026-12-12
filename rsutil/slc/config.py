@@ -4,6 +4,12 @@ The configuration is a frozen, JSON-round-trippable value.  Everything in it is
 part of the scientific identity of an SLC stage (see ``docs/SLC_DESIGN.md``),
 so changing any field creates a different stage directory.  Operational
 settings (Slurm resources, executables) are deliberately absent.
+
+Solver settings (``nsp`` and with it SOC, ``lld``, ``recur``, ``hoh``, ``ccor``,
+structure-constant backend, ...) are *not* part of this configuration: every
+embedded run inherits them from the host deck, so impurity runs always match
+their host.  Only the settings of the embedded runs themselves are given here
+(``embedded``).
 """
 
 from __future__ import annotations
@@ -13,30 +19,38 @@ from dataclasses import dataclass, field, fields
 from typing import Any, Mapping, Sequence
 
 from ..core.hashing import scientific_hash
+from ..embedding.zone import ZonePolicy
 
-SLC_CONFIG_SCHEMA = "rsutil-slc-config-v1"
+SLC_CONFIG_SCHEMA = "rsutil-slc-config-v2"
 
 MODES = ("sECA", "ECA")
 AMPLITUDE_UNITS = ("alat", "angstrom")
+TEXTURES = ("collinear",)
 
-#: RS-LMTO settings written into every SLC deck unless overridden.  The
-#: Chebyshev one-shot route is the only one that is spin-axis invariant and
-#: smooth in the displacement (rslmtoasa docs/slc_finite_displacement.md, §7).
-DEFAULT_RSLMTO: Mapping[str, Any] = {
-    "recur": "chebyshev",
-    "intersite_mode": "one_shot",
-    "exchange_integration": "moments",
-    "strux_backend": "legacy",
+#: Settings of the embedded (impurity-mode) runs and the derived per-axis host
+#: runs.  ``mixtype``/``mixing_beta`` of ``None`` keep the host's values;
+#: ``intersite_mode``/``exchange_integration`` of ``None`` keep the host's
+#: exchange post-processing (they never change the SCF).
+DEFAULT_EMBEDDED: Mapping[str, Any] = {
+    "self_steps": 40,
+    "mixing_beta": None,
+    "mixtype": None,
+    "host_axis_steps": 60,
     "local_radius": 0.0,
-    "nstep_eca": 40,
-    "nstep_host_axis": 60,
-    "mix_beta": 0.1,
-    "mixtype": "broyden",
+    "intersite_mode": None,
+    "exchange_integration": None,
 }
 
-#: Keys that must be given explicitly because they change Γ strongly
-#: (lld: depth convergence; hoh: factor ~4 for bcc Fe).
-REQUIRED_RSLMTO = ("lld", "hoh")
+#: Former keys, with the reason they are gone or their new name.
+_REMOVED = {
+    "soc": "SOC follows the host's nsp (2 or 4: with SOC)",
+    "rslmto": "solver settings are inherited from the host deck; embedded-run settings go in 'embedded'",
+    "pair_cutoff": "renamed bond_cutoff, in Å",
+    "site_cutoff": "renamed displacement_cutoff, in Å",
+    "eca_radius": "renamed scf_radius, in Å (or use scf_shells)",
+    "noncollinear": "use texture='collinear' (noncollinear textures are not supported yet)",
+    "reuse_host_axis": "the host is reused automatically for the axis it is converged along",
+}
 
 
 class SLCConfigError(ValueError):
@@ -69,41 +83,47 @@ def _axis(value: Sequence[float]) -> tuple[float, float, float]:
 class SLCConfig:
     """Scientific settings of one SLC stage.
 
-    Lengths are in units of the host lattice parameter ``alat`` unless stated
-    otherwise.  ``amplitudes`` use ``amplitude_unit``.
+    Lengths are in Å; ``amplitudes`` use ``amplitude_unit``.
+
+    * ``bond_cutoff``: longest bond ``|r_j − r_i|`` whose exchange tensor is
+      differentiated;
+    * ``displacement_cutoff``: largest distance of the displaced atom ``k`` from
+      both bond ends (``k ∈ {i, j}`` always included; three-site terms need it
+      past the nearest-neighbour distance);
+    * ``scf_radius`` / ``scf_shells`` (ECA only): the self-consistent zone
+      around the displaced atom, as in :mod:`rsutil.impurity`.
     """
 
     mode: str = "sECA"
-    soc: bool = False
-    noncollinear: bool = False
+    texture: str = "collinear"
     amplitudes: tuple[float, ...] = (0.01,)
     amplitude_unit: str = "alat"
     use_neg_u_symmetry: bool = False
     one_sided: bool = False
-    pair_cutoff: float = 1.0
-    site_cutoff: float = 1.0
+    bond_cutoff: float = 2.9
+    displacement_cutoff: float = 2.9
     include_onsite: bool = False
-    eca_radius: float = 0.0
+    scf_radius: float = 0.0
+    scf_shells: int = 0
     sqa_axes: tuple[tuple[float, float, float], ...] | None = None
     magnetic_signs: tuple[int, ...] | None = None
-    reuse_host_axis: tuple[str, ...] = ()
     symprec: float = 1e-5
     mag_symprec: float = 1e-3
-    rslmto: Mapping[str, Any] = field(default_factory=dict)
+    embedded: Mapping[str, Any] = field(default_factory=dict)
     rslmto_commit: str | None = None
 
     def __post_init__(self) -> None:
-        if self.noncollinear:
+        if self.texture not in TEXTURES:
             raise NotImplementedError(
-                "noncollinear reference states are reserved for a later version of rsutil.slc; "
-                "v1 supports collinear FM/AFM/ferrimagnetic references only"
+                f"texture {self.texture!r}: only collinear magnetic textures (FM/AFM/ferrimagnetic, moments along "
+                "one axis, which may be x or y with nsp=4) are supported"
             )
         mode = str(self.mode)
         canonical = {item.lower(): item for item in MODES}.get(mode.lower())
         if canonical is None:
             raise SLCConfigError(f"mode must be one of {MODES}, got {self.mode!r}")
         object.__setattr__(self, "mode", canonical)
-        for name in ("soc", "use_neg_u_symmetry", "one_sided", "include_onsite"):
+        for name in ("use_neg_u_symmetry", "one_sided", "include_onsite"):
             if not isinstance(getattr(self, name), bool):
                 raise SLCConfigError(f"{name} must be a boolean")
         amplitudes = _float_tuple(self.amplitudes, "amplitudes")
@@ -116,14 +136,19 @@ class SLCConfig:
             raise SLCConfigError(f"amplitude_unit must be one of {AMPLITUDE_UNITS}")
         if self.one_sided and self.use_neg_u_symmetry:
             raise SLCConfigError("one_sided and use_neg_u_symmetry are alternative ways to drop -u; pick one")
-        for name in ("pair_cutoff", "site_cutoff"):
+        for name in ("bond_cutoff", "displacement_cutoff"):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value <= 0:
-                raise SLCConfigError(f"{name} must be positive")
+                raise SLCConfigError(f"{name} must be positive (Å)")
             object.__setattr__(self, name, value)
-        if not math.isfinite(float(self.eca_radius)) or self.eca_radius < 0:
-            raise SLCConfigError("eca_radius must be non-negative")
-        object.__setattr__(self, "eca_radius", float(self.eca_radius))
+        object.__setattr__(self, "scf_radius", float(self.scf_radius))
+        object.__setattr__(self, "scf_shells", int(self.scf_shells))
+        try:
+            self.zone_policy()
+        except ValueError as exc:
+            raise SLCConfigError(str(exc)) from exc
+        if self.mode == "sECA" and (self.scf_radius > 0 or self.scf_shells > 0):
+            raise SLCConfigError("sECA freezes every potential: scf_radius/scf_shells need mode='ECA'")
         if self.sqa_axes is not None:
             axes = tuple(_axis(item) for item in self.sqa_axes)
             if not axes:
@@ -134,50 +159,37 @@ class SLCConfig:
             if any(value not in (-1, 0, 1) for value in signs):
                 raise SLCConfigError("magnetic_signs must contain -1, 0 or +1")
             object.__setattr__(self, "magnetic_signs", signs)
-        object.__setattr__(self, "reuse_host_axis", tuple(str(item) for item in self.reuse_host_axis))
         for name in ("symprec", "mag_symprec"):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value <= 0:
                 raise SLCConfigError(f"{name} must be positive")
             object.__setattr__(self, name, value)
-        rslmto = dict(DEFAULT_RSLMTO)
-        rslmto.update(dict(self.rslmto or {}))
-        missing = [key for key in REQUIRED_RSLMTO if key not in rslmto]
-        if missing:
+        embedded = dict(DEFAULT_EMBEDDED)
+        given = dict(self.embedded or {})
+        unknown = sorted(set(given) - set(DEFAULT_EMBEDDED))
+        if unknown:
             raise SLCConfigError(
-                "rslmto settings must give " + ", ".join(missing)
-                + " explicitly (Γ depends strongly on both; see docs/SLC_DESIGN.md §0.2)"
+                "unknown embedded settings: " + ", ".join(unknown)
+                + " (solver settings such as lld, recur, hoh, nsp are inherited from the host)"
             )
-        if int(rslmto["lld"]) < 1:
-            raise SLCConfigError("rslmto.lld must be a positive integer")
-        rslmto["lld"] = int(rslmto["lld"])
-        rslmto["hoh"] = bool(rslmto["hoh"])
-        if "nsp" in rslmto:
-            nsp = int(rslmto["nsp"])
-            allowed = (2, 4) if self.soc else (1,)
-            if nsp not in allowed:
-                raise SLCConfigError(
-                    f"rslmto.nsp={nsp} is not allowed with soc={self.soc} (allowed: {allowed}); "
-                    "nsp=2 is collinear+SOC with the spin axis fixed to +z"
-                )
-            rslmto["nsp"] = nsp
-        if str(rslmto.get("recur", "")).lower() == "block":
-            # Allowed for reproducing legacy numbers, but recorded loudly.
-            rslmto["recur"] = "block"
-        object.__setattr__(self, "rslmto", rslmto)
+        embedded.update(given)
+        for name in ("self_steps", "host_axis_steps"):
+            if int(embedded[name]) < 1:
+                raise SLCConfigError(f"embedded.{name} must be a positive integer")
+            embedded[name] = int(embedded[name])
+        if embedded["mixing_beta"] is not None:
+            beta = float(embedded["mixing_beta"])
+            if not 0 < beta <= 1:
+                raise SLCConfigError("embedded.mixing_beta must be in (0, 1]")
+            embedded["mixing_beta"] = beta
+        if embedded["mixtype"] is not None and embedded["mixtype"] not in ("linear", "broyden"):
+            raise SLCConfigError("embedded.mixtype must be 'linear', 'broyden' or null (the host's)")
+        embedded["local_radius"] = float(embedded["local_radius"])
+        object.__setattr__(self, "embedded", embedded)
 
     # ------------------------------------------------------------------ helpers
-    @property
-    def nsp(self) -> int:
-        """RS-LMTO ``nsp`` of every SLC run: 1 without SOC, 4 with SOC.
-
-        ``rslmto.nsp = 2`` (collinear + SOC) is accepted with SOC when every spin
-        axis is z (RS-LMTO forces +z for nsp < 3); the host is then used directly.
-        """
-
-        if "nsp" in self.rslmto:
-            return int(self.rslmto["nsp"])
-        return 4 if self.soc else 1
+    def zone_policy(self) -> ZonePolicy:
+        return ZonePolicy(scf_radius=float(self.scf_radius), scf_shells=int(self.scf_shells))
 
     def amplitudes_alat(self, alat: float) -> tuple[float, ...]:
         """Displacement amplitudes in alat units."""
@@ -213,14 +225,16 @@ class SLCConfig:
         payload = dict(data)
         schema = payload.pop("schema_version", SLC_CONFIG_SCHEMA)
         if schema != SLC_CONFIG_SCHEMA:
-            raise SLCConfigError(f"unsupported SLC config schema {schema!r}")
+            raise SLCConfigError(f"unsupported SLC config schema {schema!r} (expected {SLC_CONFIG_SCHEMA})")
+        removed = sorted(set(payload) & set(_REMOVED))
+        if removed:
+            raise SLCConfigError("; ".join(f"{key}: {_REMOVED[key]}" for key in removed))
         known = {item.name for item in fields(cls)}
         unknown = sorted(set(payload) - known)
         if unknown:
             raise SLCConfigError("unknown SLC config keys: " + ", ".join(unknown))
-        for name in ("amplitudes", "reuse_host_axis"):
-            if name in payload and payload[name] is not None:
-                payload[name] = tuple(payload[name])
+        if "amplitudes" in payload and payload["amplitudes"] is not None:
+            payload["amplitudes"] = tuple(payload["amplitudes"])
         if payload.get("sqa_axes") is not None:
             payload["sqa_axes"] = tuple(tuple(axis) for axis in payload["sqa_axes"])
         if payload.get("magnetic_signs") is not None:
@@ -235,10 +249,10 @@ class SLCConfig:
 
 __all__ = [
     "AMPLITUDE_UNITS",
-    "DEFAULT_RSLMTO",
+    "DEFAULT_EMBEDDED",
     "MODES",
-    "REQUIRED_RSLMTO",
     "SLCConfig",
     "SLCConfigError",
     "SLC_CONFIG_SCHEMA",
+    "TEXTURES",
 ]

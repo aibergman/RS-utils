@@ -25,64 +25,50 @@ Job states (design §1.4): ``missing``, ``running``, ``failed``,
 from __future__ import annotations
 
 import json
-import math
-import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from ..campaign.ht17 import (
-    EXECUTION_EXITED_NONZERO,
-    EXECUTION_EXITED_ZERO,
-    EXECUTION_NOT_RUN,
-    EXECUTION_RUNNING_OR_UNKNOWN,
-    EXECUTION_SCHEMA_VERSION,
-    EXECUTION_SIGNALED,
-    OUTPUT_NO_OUTPUT,
-    OUTPUT_PARSE_INVALID,
-    OUTPUT_PARSE_VALID,
-    SCIENTIFIC_CONVERGED,
-    SCIENTIFIC_NOT_APPLICABLE,
-    SCIENTIFIC_NOT_CONVERGED,
-    SCIENTIFIC_UNKNOWN,
+from ..embedding.scf import (
+    ACCEPT_MAX_SCF_DIFF,
+    ACCEPT_MAX_SCF_GROWTH,
+    SCF_LOG_FILENAME,
+    OutputParseError,
+    _bool_token,
+    parse_report_status,
+    parse_scf_history,
+    read_fermi,
+    scf_acceptance,
+)
+from ..embedding.stage import (
+    EXECUTION_FILENAME,
+    STATE_CONVERGED,
+    STATE_FAILED,
+    STATE_INVALID,
+    STATE_MISSING,
+    STATE_NOT_CONVERGED,
+    STATE_RUNNING,
+    STATES,
+    JobStatus,
+    classify_run,
+    is_usable,
+    read_execution,
+    summarize_status,
 )
 from ..core.hashing import hash_file
 from .symmetry import Key
 
 SLC_STAGE_SCHEMA = "rsutil-slc-stage-v1"
 SLC_MANIFEST_FILENAME = "slc_manifest.json"
-EXECUTION_FILENAME = "rsutil_execution.json"
-
-STATE_CONVERGED = "converged"
-STATE_MISSING = "missing"
-STATE_RUNNING = "running"
-STATE_FAILED = "failed"
-STATE_NOT_CONVERGED = "not_converged"
-STATE_INVALID = "invalid"
-STATES = (STATE_CONVERGED, STATE_MISSING, STATE_RUNNING, STATE_FAILED, STATE_NOT_CONVERGED, STATE_INVALID)
 
 POSITION_TOLERANCE = 1e-6
 
-_FINISHED_RE = re.compile(
-    r"^\s*rslmto finished:\s*status=(?P<status>\S+)\s+slc_mode=(?P<mode>\S+)\s+converged=(?P<conv>\S+)\s*$"
-)
-_FERMI_LOG_RE = re.compile(r"Free Fermi energy:\s*([-+]?\d+\.\d+(?:[eEdD][-+]?\d+)?)")
-_SCF_DIFF_RE = re.compile(r"(?:Not converged! Diff=|Converged!)\s*([-+]?\d*\.\d+(?:[eEdD][-+]?\d+)?)")
-_RMS_DIFF_RE = re.compile(r"^\s*Total RMS Diff:\s*(\S+)", re.MULTILINE)
-
-#: Gate for ``accept_not_converged``: a run whose SCF ended ``converged=F`` is only
-#: usable when its last mixing residual is at most ``ACCEPT_MAX_SCF_DIFF`` and at most
-#: ``ACCEPT_MAX_SCF_GROWTH`` times the smallest residual along the run (a run that
-#: approached self-consistency and then diverged is refused, however small its
-#: residual still is).
-ACCEPT_MAX_SCF_DIFF = 1.0e-6
-ACCEPT_MAX_SCF_GROWTH = 10.0
-SCF_LOG_FILENAME = "rslmto.log"
 
 
-class SLCParseError(ValueError):
+
+class SLCParseError(OutputParseError):
     """Raised for malformed or inconsistent SLC output files."""
 
 
@@ -111,15 +97,6 @@ class JtensData:
     @property
     def spin_axis(self) -> tuple[float, float, float] | None:
         return self.header.get("spin_axis")
-
-
-def _bool_token(value: str) -> bool:
-    token = value.strip().upper().strip(".")
-    if token in ("T", "TRUE"):
-        return True
-    if token in ("F", "FALSE"):
-        return False
-    raise SLCParseError(f"not a Fortran logical: {value!r}")
 
 
 def parse_jtens_header(lines: Sequence[str]) -> dict[str, Any]:
@@ -240,51 +217,6 @@ def parse_cluster_map(path: str | Path) -> list[ClusterSite]:
     return sites
 
 
-# --------------------------------------------------------------------------- report / fermi
-def parse_report_status(path: str | Path) -> dict[str, Any]:
-    """Status line and ``slc`` diagnostics of ``report.out``."""
-
-    path = Path(path)
-    result: dict[str, Any] = {"finished": False, "status": None, "slc_mode": None, "converged": None, "slc_lines": []}
-    if not path.is_file():
-        return result
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        match = _FINISHED_RE.match(line)
-        if match:
-            result["finished"] = match.group("status") == "ok"
-            result["status"] = match.group("status")
-            result["slc_mode"] = match.group("mode")
-            conv = match.group("conv")
-            result["converged"] = None if conv == "n/a" else _bool_token(conv)
-        elif line.startswith("slc"):
-            result["slc_lines"].append(line.strip())
-    return result
-
-
-def read_fermi(directory: str | Path) -> float:
-    """Host Fermi energy (Ry): ``fermi.out``, then ``&energy fermi``, then the log."""
-
-    directory = Path(directory)
-    fermi_out = directory / "fermi.out"
-    if fermi_out.is_file():
-        for line in fermi_out.read_text(encoding="utf-8").splitlines():
-            if line.strip() and not line.lstrip().startswith("#"):
-                return float(line.split()[0].replace("D", "E"))
-    input_nml = directory / "input.nml"
-    if input_nml.is_file():
-        import f90nml
-
-        namelist = f90nml.read(str(input_nml))
-        energy = namelist.get("energy", {})
-        if "fermi" in energy:
-            return float(energy["fermi"])
-    for log in sorted(directory.glob("*.log")):
-        matches = _FERMI_LOG_RE.findall(log.read_text(encoding="utf-8", errors="replace"))
-        if matches:
-            return float(matches[-1])
-    raise SLCParseError(f"no Fermi energy found in {directory}")
-
-
 # --------------------------------------------------------------------------- stage manifest
 def load_stage(stage: str | Path) -> tuple[dict[str, Any], Path]:
     """Load ``slc_manifest.json`` from a stage directory or the file itself."""
@@ -315,63 +247,6 @@ def load_pairs(root: Path, family: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- job status
-@dataclass(frozen=True)
-class JobStatus:
-    job_id: str
-    phase: str
-    path: str
-    state: str
-    execution_status: str = EXECUTION_NOT_RUN
-    output_status: str = OUTPUT_NO_OUTPUT
-    scientific_status: str = SCIENTIFIC_UNKNOWN
-    messages: tuple[str, ...] = ()
-    details: Mapping[str, Any] = field(default_factory=dict)
-
-    @property
-    def converged(self) -> bool:
-        return self.state == STATE_CONVERGED
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "job_id": self.job_id,
-            "phase": self.phase,
-            "path": self.path,
-            "state": self.state,
-            "execution_status": self.execution_status,
-            "output_status": self.output_status,
-            "scientific_status": self.scientific_status,
-            "messages": list(self.messages),
-            "details": dict(self.details),
-        }
-
-
-def read_execution(job_dir: Path, *, stage_id: str, job_id: str) -> tuple[str, Mapping[str, Any] | None, str | None]:
-    """Execution axis from ``rsutil_execution.json`` (HT evidence schema)."""
-
-    path = job_dir / EXECUTION_FILENAME
-    if not path.is_file():
-        return EXECUTION_NOT_RUN, None, None
-    try:
-        evidence = json.loads(path.read_text(encoding="utf-8"))
-        if evidence.get("schema_version") != EXECUTION_SCHEMA_VERSION:
-            raise ValueError(f"unsupported execution schema {evidence.get('schema_version')!r}")
-        identity = evidence.get("identity") or {}
-        if identity.get("slc_stage_id") != stage_id or identity.get("job_id") != job_id:
-            return EXECUTION_RUNNING_OR_UNKNOWN, evidence, "execution evidence belongs to a different job"
-        if evidence.get("status") == "running":
-            return EXECUTION_RUNNING_OR_UNKNOWN, evidence, None
-        code = evidence.get("return_code")
-        if not isinstance(code, int):
-            raise ValueError("final execution evidence has no integer return_code")
-        if code == 0:
-            return EXECUTION_EXITED_ZERO, evidence, None
-        if isinstance(evidence.get("signal"), int) and evidence["signal"] > 0:
-            return EXECUTION_SIGNALED, evidence, None
-        return EXECUTION_EXITED_NONZERO, evidence, None
-    except Exception as exc:
-        return EXECUTION_RUNNING_OR_UNKNOWN, None, f"unreadable execution evidence: {exc}"
-
-
 def _check_exchange_outputs(
     job_dir: Path, job: Mapping[str, Any], pairs: Mapping[str, Any] | None, reference_nmax: int | None
 ) -> tuple[list[str], dict[str, Any]]:
@@ -460,71 +335,6 @@ def _jtens_eq_columns(jtens: JtensData, cluster: Mapping[int, ClusterSite]) -> s
     return "inconsistent"
 
 
-def parse_scf_history(job_dir: str | Path) -> dict[str, Any] | None:
-    """SCF mixing residuals of a run: per-step ``Diff`` values from the captured
-    stdout (``rslmto.log``) and the final ``Total RMS Diff`` of ``report.out``.
-
-    Returns ``None`` when neither is available.
-    """
-
-    job_dir = Path(job_dir)
-    diffs: list[float] = []
-    log = job_dir / SCF_LOG_FILENAME
-    if log.is_file():
-        text = log.read_text(encoding="utf-8", errors="replace")
-        diffs = [float(value.replace("D", "E").replace("d", "e")) for value in _SCF_DIFF_RE.findall(text)]
-    final_rms = None
-    report = job_dir / "report.out"
-    if report.is_file():
-        found = _RMS_DIFF_RE.findall(report.read_text(encoding="utf-8", errors="replace"))
-        if found:
-            try:
-                final_rms = float(found[-1].replace("D", "E"))
-            except ValueError:
-                final_rms = float("nan")
-    if not diffs and final_rms is None:
-        return None
-    final = diffs[-1] if diffs else float(final_rms)  # type: ignore[arg-type]
-    minimum = min(diffs) if diffs else final
-    growth = final / minimum if minimum > 0 else (1.0 if final == minimum else float("inf"))
-    return {
-        "steps": len(diffs),
-        "final_diff": final,
-        "min_diff": minimum,
-        "growth": growth,
-        "final_rms": final_rms,
-    }
-
-
-def scf_acceptance(scf: Mapping[str, Any] | None) -> tuple[bool, str]:
-    """Whether a ``converged=F`` run may be accepted (see ``ACCEPT_MAX_SCF_DIFF``)."""
-
-    if scf is None:
-        return False, "SCF residual history unavailable (no rslmto.log Diff lines, no 'Total RMS Diff')"
-    final = float(scf["final_diff"])
-    if not math.isfinite(final) or final > ACCEPT_MAX_SCF_DIFF:
-        return False, f"final SCF residual {final:.3e} exceeds {ACCEPT_MAX_SCF_DIFF:.1e}"
-    if not math.isfinite(float(scf["growth"])) or float(scf["growth"]) > ACCEPT_MAX_SCF_GROWTH:
-        return False, (
-            f"SCF residual grew from {float(scf['min_diff']):.3e} to {final:.3e} "
-            f"(x{float(scf['growth']):.1f} > {ACCEPT_MAX_SCF_GROWTH:g}): diverging"
-        )
-    return True, f"final SCF residual {final:.3e}, growth x{float(scf['growth']):.2f}"
-
-
-def is_usable(status: "JobStatus", accept_not_converged: bool = False) -> bool:
-    """``converged``, or (with ``accept_not_converged``) ``not_converged`` with an
-    acceptable SCF residual history."""
-
-    if status.state == STATE_CONVERGED:
-        return True
-    return bool(
-        accept_not_converged
-        and status.state == STATE_NOT_CONVERGED
-        and status.details.get("scf", {}).get("acceptable", False)
-    )
-
-
 def job_status(
     root: Path,
     stage: Mapping[str, Any],
@@ -535,70 +345,26 @@ def job_status(
 ) -> JobStatus:
     """Classify one job from files only (never queries a scheduler)."""
 
-    job_dir = stage_path(root, job["path"])
-    base = {"job_id": job["job_id"], "phase": job["phase"], "path": job["path"]}
-    if job.get("state") != "materialized" or not job_dir.is_dir():
-        return JobStatus(state=STATE_MISSING, messages=("job not materialized",), **base)
-    execution, evidence, problem = read_execution(job_dir, stage_id=stage["stage_id"], job_id=job["job_id"])
-    report = parse_report_status(job_dir / "report.out")
-    needs_scf = job["phase"] == "host_axis" or (job["phase"] in ("reference", "displaced") and job.get("pre_processing") == "newclubulk")
     exchange_job = job["phase"] in ("reference", "displaced")
-    messages: list[str] = [problem] if problem else []
-    outputs_present = (job_dir / ("jtens.out" if exchange_job else "fermi.out")).is_file()
-    output_status = OUTPUT_NO_OUTPUT
-    scientific = SCIENTIFIC_UNKNOWN
-    details: dict[str, Any] = {"report": {key: report[key] for key in ("status", "slc_mode", "converged")}}
-    if evidence is not None:
-        details["return_code"] = evidence.get("return_code")
-    if execution in (EXECUTION_EXITED_NONZERO, EXECUTION_SIGNALED):
-        return JobStatus(state=STATE_FAILED, execution_status=execution, messages=tuple(messages + ["process failed"]), details=details, **base)
-    if execution == EXECUTION_NOT_RUN and not outputs_present and not report["finished"]:
-        return JobStatus(state=STATE_MISSING, execution_status=execution, messages=tuple(messages), details=details, **base)
-    if execution == EXECUTION_RUNNING_OR_UNKNOWN or (execution == EXECUTION_NOT_RUN and not report["finished"]):
-        return JobStatus(state=STATE_RUNNING, execution_status=execution, messages=tuple(messages), details=details, **base)
-    if not report["finished"]:
-        messages.append("exit 0 without the 'rslmto finished: status=ok' line")
-        return JobStatus(state=STATE_FAILED, execution_status=execution, messages=tuple(messages), details=details, **base)
-    if needs_scf:
-        scientific = SCIENTIFIC_CONVERGED if report["converged"] else SCIENTIFIC_NOT_CONVERGED
-        scf = parse_scf_history(job_dir)
-        if scf is not None:
-            details["scf"] = scf
-        if scientific == SCIENTIFIC_NOT_CONVERGED:
-            acceptable, reason = scf_acceptance(scf)
-            details.setdefault("scf", {})["acceptable"] = acceptable
-            messages.append(("acceptable if explicitly accepted: " if acceptable else "not acceptable: ") + reason)
-    else:
-        scientific = SCIENTIFIC_NOT_APPLICABLE
-    try:
+    needs_scf = job["phase"] == "host_axis" or (exchange_job and job.get("pre_processing", "none") != "none")
+
+    def check(job_dir: Path) -> tuple[list[str], dict[str, Any]]:
         if exchange_job:
-            problems, extra = _check_exchange_outputs(job_dir, job, pairs, reference_nmax)
-            details.update(extra)
-        else:
-            problems = []
-            details["fermi"] = read_fermi(job_dir)
-            for label in job.get("labels", ()):
-                if not (job_dir / f"{label}_out.nml").is_file():
-                    problems.append(f"{label}_out.nml is missing")
-    except (SLCParseError, OSError, ValueError) as exc:
-        problems = [str(exc)]
-    if problems:
-        return JobStatus(
-            state=STATE_INVALID,
-            execution_status=execution,
-            output_status=OUTPUT_PARSE_INVALID,
-            scientific_status=scientific,
-            messages=tuple(messages + problems),
-            details=details,
-            **base,
-        )
-    output_status = OUTPUT_PARSE_VALID
-    if execution != EXECUTION_EXITED_ZERO:
-        messages.append("outputs are valid but execution evidence is missing")
-        return JobStatus(state=STATE_RUNNING, execution_status=execution, output_status=output_status, scientific_status=scientific, messages=tuple(messages), details=details, **base)
-    if scientific == SCIENTIFIC_NOT_CONVERGED:
-        return JobStatus(state=STATE_NOT_CONVERGED, execution_status=execution, output_status=output_status, scientific_status=scientific, messages=tuple(messages), details=details, **base)
-    return JobStatus(state=STATE_CONVERGED, execution_status=execution, output_status=output_status, scientific_status=scientific, messages=tuple(messages), details=details, **base)
+            return _check_exchange_outputs(job_dir, job, pairs, reference_nmax)
+        problems = [f"{label}_out.nml is missing" for label in job.get("labels", ()) if not (job_dir / f"{label}_out.nml").is_file()]
+        return problems, {"fermi": read_fermi(job_dir)}
+
+    return classify_run(
+        stage_path(root, job["path"]),
+        stage_id=stage["stage_id"],
+        job_id=job["job_id"],
+        phase=job["phase"],
+        path=job["path"],
+        needs_scf=needs_scf,
+        output_file="jtens.out" if exchange_job else "fermi.out",
+        check_outputs=check,
+        materialized=job.get("state") == "materialized",
+    )
 
 
 def _families(stage: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
@@ -633,14 +399,6 @@ def stage_status(stage: str | Path, *, phase: str | None = None) -> list[JobStat
     if phase is not None:
         result = [item for item in result if item.phase == phase]
     return result
-
-
-def summarize_status(statuses: Sequence[JobStatus]) -> dict[str, dict[str, int]]:
-    summary: dict[str, dict[str, int]] = {}
-    for item in statuses:
-        counts = summary.setdefault(item.phase, {state: 0 for state in STATES})
-        counts[item.state] += 1
-    return summary
 
 
 # --------------------------------------------------------------------------- measurements
@@ -723,6 +481,19 @@ def collect_measurements(
 
 
 __all__ = [
+    "ACCEPT_MAX_SCF_DIFF",
+    "ACCEPT_MAX_SCF_GROWTH",
+    "EXECUTION_FILENAME",
+    "SCF_LOG_FILENAME",
+    "STATE_CONVERGED",
+    "STATE_FAILED",
+    "STATE_INVALID",
+    "STATE_MISSING",
+    "STATE_NOT_CONVERGED",
+    "STATE_RUNNING",
+    "is_usable",
+    "parse_scf_history",
+    "scf_acceptance",
     "ClusterSite",
     "DisplacementSeries",
     "JobStatus",

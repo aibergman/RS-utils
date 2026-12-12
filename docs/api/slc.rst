@@ -21,13 +21,15 @@ or chained automatically):
     rsutil slc advance STAGE                         # materialize jobs whose parents converged
     rsutil slc collect STAGE --output slc.h5 --report report.txt --uppasd uppasd/
 
-A minimal configuration (``SLCConfig`` fields; ``lld`` and ``hoh`` are required):
+A minimal configuration (``SLCConfig`` fields; lengths in Å). Solver settings
+(``nsp`` and with it SOC, ``lld``, ``recur``, ``hoh``, ...) come from the host
+deck, so the embedded runs always match their host:
 
 .. code-block:: json
 
-    {"soc": true, "mode": "sECA", "amplitudes": [0.01],
-     "pair_cutoff": 1.0, "site_cutoff": 1.0,
-     "rslmto": {"lld": 100, "hoh": true}}
+    {"mode": "ECA", "amplitudes": [0.005, 0.01],
+     "bond_cutoff": 2.9, "displacement_cutoff": 3.4, "scf_shells": 1,
+     "embedded": {"mixtype": "linear", "mixing_beta": 0.07, "self_steps": 300}}
 
 Public API
 ----------

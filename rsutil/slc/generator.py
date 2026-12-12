@@ -8,10 +8,17 @@ nothing is ever submitted, chained or retried automatically.
 
 Phases::
 
-    host_axis  bulk nsp=4 SCF per global spin axis (only with SOC)
+    host_axis  bulk nsp=4 SCF per spin axis the host is not converged along
+               (only with SOC, when more than one axis is needed or the host
+               is nsp=4 along another axis)
     reference  equilibrium impurity run per (axis, site k), u = 0
     displaced  one run per (axis, k, direction, sign, amplitude), each copied
                from the converged reference of its own (axis, k)
+
+The embedded runs are built by :mod:`rsutil.embedding` exactly like
+:mod:`rsutil.impurity` runs: every solver setting is inherited from the host
+deck (``nsp`` is changed only for derived nsp=4 axis hosts), and the
+self-consistent zone of ECA runs is chosen by ``scf_radius``/``scf_shells``.
 """
 
 from __future__ import annotations
@@ -19,29 +26,33 @@ from __future__ import annotations
 import json
 import os
 import platform
-import re
-import shlex
 import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 import f90nml
 import numpy as np
 
-from ..campaign.ht17 import (
-    EXECUTION_SCHEMA_VERSION,
-    _atomic_json,
-    _atomic_write,
-    _command_tokens,
-    _executable_tokens,
-    _job_name,
-    _preamble_lines,
-    _safe_directive,
-)
+from ..campaign.ht17 import _atomic_json
 from ..core.hashing import hash_file, scientific_hash
+from ..embedding.deck import EmbeddedSite, embedded_input, make_label, round_alat, type_files
+from ..embedding.host import EmbeddingHost, HostError, read_embedding_host
+from ..embedding.namelist import (
+    NamelistError,
+    RawValue,
+    as_list,
+    group_items,
+    patch_type_file,
+    render_group,
+    render_input,
+    vector_text,
+)
+from ..embedding.stage import SlurmRender as SLCSlurmRender
+from ..embedding.stage import StageError, render_array
+from ..embedding.zone import ZoneError, initial_shells, neighbour_shells, select_zone
 from .config import SLCConfig
 from .parser import (
     SLC_MANIFEST_FILENAME,
@@ -53,52 +64,30 @@ from .parser import (
     stage_path,
     stage_status,
 )
-from .symmetry import (
-    SLCCrystal,
-    SymmetryPlan,
-    build_symmetry_plan,
-    sites_within,
-    triple_keys,
-)
+from .symmetry import SLCCrystal, SymmetryPlan, build_symmetry_plan, sites_within, triple_keys
 
 PHASES = ("host_axis", "reference", "displaced")
 SYMMETRY_FILENAME = "slc_symmetry.json"
-RUN_LIST_FILENAME = "slc_run_list.tsv"
-SCRIPT_FILENAME = "submit_array.sbatch"
 MAX_PAIRS = 100000
-MAX_LABEL = 8
-
-#: &lattice keys the generator controls; host values are dropped.
-_CONTROLLED_LATTICE = {
-    "ntype", "nclu", "inclu", "ct", "njij", "ijpair", "njijk", "ijktrio", "pair_radius",
-    "npair_pos", "pair_ri", "pair_rj", "ndisp", "disp_site", "disp_vec",
-    "local_strux", "local_radius", "strux_backend", "r2",
-}
+AXIS_TOLERANCE = 1e-6
 
 
-class SLCStageError(RuntimeError):
+class SLCStageError(StageError):
     """Raised when an SLC stage cannot be prepared or advanced safely."""
 
 
 # --------------------------------------------------------------------------- host
 @dataclass(frozen=True, eq=False)
-class HostCalculation:
-    """A converged bulk host run (``calctype='B'``)."""
+class HostCalculation(EmbeddingHost):
+    """A converged bulk host run (``calctype='B'``) with its crystal."""
 
-    path: Path
-    input_nml: f90nml.Namelist
     lattice_nml: Mapping[str, Any] | None
-    labels: tuple[str, ...]
     izp: tuple[int, ...]
-    alat: float
-    fermi: float
-    nsp: int | None
-    type_files: Mapping[str, Path]
-    files: Mapping[str, str]
     crystal: SLCCrystal
+    moment_axis: tuple[float, float, float] | None
 
     def type_symbol(self, label: str) -> str:
-        return _type_symbol(self.type_files[label].read_text(encoding="utf-8")) or re.match(r"[A-Z][a-z]?", label).group(0)  # type: ignore[union-attr]
+        return self.symbol(label)
 
 
 _BUILTIN_LATTICES = {
@@ -106,19 +95,6 @@ _BUILTIN_LATTICES = {
     "fcc": ([[0.0, 0.5, 0.5], [0.5, 0.0, 0.5], [0.5, 0.5, 0.0]], [[0.0, 0.0, 0.0]]),
     "sc": ([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [[0.0, 0.0, 0.0]]),
 }
-
-
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
-def _type_symbol(text: str) -> str | None:
-    match = re.search(r"(?im)^\s*symbol\s*=\s*['\"]([^'\"]*)['\"]", text)
-    return match.group(1).strip() if match else None
 
 
 def _magnetic_signs_from_report(report: Path, izp: Sequence[int]) -> tuple[int, ...] | None:
@@ -138,34 +114,45 @@ def _magnetic_signs_from_report(report: Path, izp: Sequence[int]) -> tuple[int, 
     return tuple(signs)
 
 
+def _moment_axis(base: EmbeddingHost) -> tuple[float, float, float] | None:
+    """Common direction (up to sign) of the host's ``&par mom``, if all agree."""
+
+    axis = None
+    for label in base.labels:
+        mom = f90nml.read(str(base.type_files[label])).get("par", {}).get("mom")
+        if mom is None:
+            return None
+        vector = np.asarray(as_list(mom), dtype=float)
+        if vector.shape != (3,) or np.linalg.norm(vector) < 1e-12:
+            continue
+        vector = vector / np.linalg.norm(vector)
+        if axis is None:
+            axis = vector
+        elif abs(abs(float(axis @ vector)) - 1.0) > AXIS_TOLERANCE:
+            return None
+    return None if axis is None else tuple(float(value) + 0.0 for value in axis)  # type: ignore[return-value]
+
+
 def read_host(host_dir: str | Path, *, magnetic_signs: Sequence[int] | None = None) -> HostCalculation:
     """Read a converged bulk host directory (``input.nml``, lattice, type files)."""
 
-    host = Path(host_dir).expanduser().resolve()
-    input_path = host / "input.nml"
-    if not input_path.is_file():
-        raise SLCStageError(f"host input.nml is missing: {input_path}")
-    input_nml = f90nml.read(str(input_path))
-    lattice_group = input_nml.get("lattice", {})
-    alat = float(lattice_group.get("alat", 0.0))
-    if alat <= 0:
-        raise SLCStageError("host &lattice must define a positive alat (Å)")
-    control = input_nml.get("control", {})
-    calctype = str(control.get("calctype", "B")).strip().upper()
-    if calctype != "B":
-        raise SLCStageError(f"the SLC host must be a bulk calculation (calctype='B'), found {calctype!r}")
-    labels = tuple(str(value).strip() for value in _as_list(input_nml.get("atoms", {}).get("label")))
-    if not labels:
-        raise SLCStageError("host &atoms must list the type labels")
+    try:
+        base = read_embedding_host(host_dir)
+    except HostError as exc:
+        raise SLCStageError(str(exc)) from exc
+    if base.calctype != "B":
+        raise SLCStageError(
+            f"the SLC host must be a bulk calculation (calctype='B'), found a {base.kind} host; surface and layered "
+            "SLC need layer-group symmetry, which rsutil.slc does not implement yet"
+        )
+    host = base.path
+    crystal_sym = str(base.lattice().get("crystal_sym", "file")).strip().lower()
     lattice_path = host / "lattice.nml"
-    crystal_sym = str(lattice_group.get("crystal_sym", "file")).strip().lower()
-    files: dict[str, str] = {"input.nml": hash_file(input_path)}
     if lattice_path.is_file():
         lattice_nml = f90nml.read(str(lattice_path))
-        files["lattice.nml"] = hash_file(lattice_path)
         rows = np.asarray(lattice_nml["lattice"]["a"], dtype=float).reshape(3, 3)
         crd = np.asarray(lattice_nml["lattice"]["crd"], dtype=float).reshape(-1, 3)
-        izp = tuple(int(value) for value in _as_list(lattice_nml["lattice"]["izp"]))
+        izp = tuple(int(value) for value in as_list(lattice_nml["lattice"]["izp"]))
     elif crystal_sym in _BUILTIN_LATTICES:
         lattice_nml = None
         rows_list, crd_list = _BUILTIN_LATTICES[crystal_sym]
@@ -173,183 +160,100 @@ def read_host(host_dir: str | Path, *, magnetic_signs: Sequence[int] | None = No
         izp = (1,)
     else:
         raise SLCStageError(f"host has no lattice.nml and crystal_sym={crystal_sym!r} is not a supported built-in")
+    labels = base.labels
     if len(izp) != len(crd) or any(value < 1 or value > len(labels) for value in izp):
         raise SLCStageError("lattice izp does not match the basis or the &atoms labels")
-    type_files: dict[str, Path] = {}
-    for label in labels:
-        for candidate in (host / f"{label}_out.nml", host / f"{label}.nml"):
-            if candidate.is_file():
-                type_files[label] = candidate
-                files[candidate.name] = hash_file(candidate)
-                break
-        else:
-            raise SLCStageError(f"host type file for {label!r} is missing ({label}_out.nml)")
     signs = tuple(magnetic_signs) if magnetic_signs is not None else _magnetic_signs_from_report(host / "report.out", izp)
     if signs is None:
         signs = (1,) * len(izp)
     if len(signs) != len(izp):
         raise SLCStageError(f"magnetic_signs has {len(signs)} entries for {len(izp)} basis sites")
-    crystal = SLCCrystal.from_alat_cartesian(rows, crd, alat=alat, species=izp, signs=signs, labels=[labels[t - 1] for t in izp])
-    try:
-        fermi = read_fermi(host)
-    except Exception as exc:
-        raise SLCStageError(f"cannot determine the host Fermi energy: {exc}") from exc
-    nsp_value = control.get("nsp")
+    crystal = SLCCrystal.from_alat_cartesian(rows, crd, alat=base.alat, species=izp, signs=signs, labels=[labels[t - 1] for t in izp])
     return HostCalculation(
-        path=host,
-        input_nml=input_nml,
+        **{item.name: getattr(base, item.name) for item in fields(EmbeddingHost)},
         lattice_nml=lattice_nml,
-        labels=labels,
         izp=izp,
-        alat=alat,
-        fermi=fermi,
-        nsp=None if nsp_value is None else int(nsp_value),
-        type_files=type_files,
-        files=dict(sorted(files.items())),
         crystal=crystal,
+        moment_axis=_moment_axis(base),
     )
 
 
-# --------------------------------------------------------------------------- namelist text
-def _fortran_scalar(value: Any) -> str:
-    if isinstance(value, bool):
-        return ".true." if value else ".false."
-    if isinstance(value, (int, np.integer)):
-        return str(int(value))
-    if isinstance(value, (float, np.floating)):
-        text = repr(float(value))
-        return text if any(char in text for char in ".eE") else text + ".0"
-    if value is None:
-        raise SLCStageError("cannot write None into a namelist")
-    return "'" + str(value).replace("'", "''") + "'"
+# --------------------------------------------------------------------------- run settings per axis
+def _parallel(a: Sequence[float], b: Sequence[float]) -> bool:
+    return abs(abs(float(np.dot(a, b))) - 1.0) <= AXIS_TOLERANCE
 
 
-def _vector(values: Sequence[float]) -> str:
-    return ", ".join(f"{float(value):.16e}" for value in values)
+def axis_runs(host: HostCalculation, plan: SymmetryPlan) -> dict[str, dict[str, Any]]:
+    """``nsp`` and source of the host of every spin axis.
 
-
-def render_group(name: str, items: Iterable[tuple[str, Any]]) -> str:
-    """One namelist group with deterministic formatting.
-
-    Values may be scalars, 1-D sequences, or pre-formatted ``RawValue`` strings.
+    The host's ``nsp`` decides SOC.  Without SOC (nsp 1 or 3) every run uses the
+    host directly.  nsp=2 fixes the spin axis to +z: it serves when z is the
+    only axis; otherwise every axis gets a derived nsp=4 bulk run.  An nsp=4
+    host serves the axis it is converged along; other axes get derived runs.
     """
 
-    lines = [f"&{name}"]
-    for key, value in items:
-        if isinstance(value, RawValue):
-            lines.append(f"{key} = {value.text}")
-        elif isinstance(value, (list, tuple)):
-            if value and isinstance(value[0], (list, tuple)):
-                for column, entry in enumerate(value, start=1):
-                    lines.append(f"{key}(:, {column}) = " + ", ".join(_fortran_scalar(item) for item in entry))
-            else:
-                lines.append(f"{key} = " + ", ".join(_fortran_scalar(item) for item in value))
+    runs: dict[str, dict[str, Any]] = {}
+    for axis in plan.axes:
+        if not host.soc:
+            runs[axis.sqa_id] = {"nsp": host.nsp, "source": "host"}
+        elif host.nsp == 2:
+            only_z = all(_parallel(item.axis, (0.0, 0.0, 1.0)) for item in plan.axes)
+            runs[axis.sqa_id] = {"nsp": 2, "source": "host"} if only_z else {"nsp": 4, "source": "host_axis"}
         else:
-            lines.append(f"{key} = {_fortran_scalar(value)}")
-    lines.append("/")
-    return "\n".join(lines) + "\n"
-
-
-@dataclass(frozen=True)
-class RawValue:
-    text: str
-
-
-def _group_items(group: Mapping[str, Any], drop: Iterable[str] = ()) -> list[tuple[str, Any]]:
-    dropped = {item.lower() for item in drop}
-    return [(str(key).lower(), value) for key, value in group.items() if str(key).lower() not in dropped]
-
-
-def _set(items: list[tuple[str, Any]], key: str, value: Any) -> None:
-    for index, (name, _) in enumerate(items):
-        if name == key:
-            items[index] = (key, value)
-            return
-    items.append((key, value))
-
-
-def render_input(
-    host: HostCalculation,
-    *,
-    lattice_items: Sequence[tuple[str, Any]],
-    labels: Sequence[str],
-    overrides: Mapping[str, Mapping[str, Any]],
-) -> str:
-    """Render ``input.nml`` from the host input with overrides per group.
-
-    ``&lattice`` is replaced by ``lattice_items`` (already in the required
-    order: size keys first, see design §2.2).  ``&atoms`` gets ``labels``.
-    """
-
-    groups: list[tuple[str, list[tuple[str, Any]]]] = []
-    for name, group in host.input_nml.items():
-        name = str(name).lower()
-        if name in ("lattice", "atoms"):
-            continue
-        groups.append((name, _group_items(group)))
-    known = {name for name, _ in groups}
-    for name in overrides:
-        if name not in known and name not in ("lattice", "atoms"):
-            groups.append((name, []))
-    text = []
-    atoms_items = _group_items(host.input_nml.get("atoms", {}), drop=("label", "database"))
-    atoms_items.insert(0, ("database", "./"))
-    atoms_items.append(("label", list(labels)))
-    text.append(render_group("lattice", lattice_items))
-    text.append(render_group("atoms", atoms_items))
-    for name, items in groups:
-        for key, value in overrides.get(name, {}).items():
-            if value is None:
-                items[:] = [item for item in items if item[0] != key]
-            else:
-                _set(items, key, value)
-        text.append(render_group(name, items))
-    return "".join(text)
-
-
-def patch_type_file(text: str, *, symbol: str, mom: Sequence[float] | None = None) -> str:
-    """Set ``&element symbol`` and (optionally) ``&par mom`` in a type file."""
-
-    lines = text.splitlines()
-    group = None
-    seen_symbol = False
-    seen_mom = False
-    par_end = None
-    output: list[str] = []
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("&"):
-            group = stripped[1:].split()[0].lower() if len(stripped) > 1 else None
-        elif stripped == "/":
-            if group == "par":
-                par_end = len(output)
-            group = None
-        if group == "element" and re.match(r"^\s*symbol\s*=", line, re.I):
-            line = f" symbol = '{symbol}'"
-            seen_symbol = True
-        if group == "par" and mom is not None and re.match(r"^\s*mom\s*(\(.*?\))?\s*=", line, re.I):
-            line = " mom = " + _vector(mom)
-            seen_mom = True
-        output.append(line)
-    if not seen_symbol:
-        raise SLCStageError("type file has no &element symbol assignment")
-    if mom is not None and not seen_mom:
-        if par_end is None:
-            raise SLCStageError("type file has no &par group for the moment direction")
-        output.insert(par_end, " mom = " + _vector(mom))
-    return "\n".join(output) + "\n"
+            own = host.moment_axis is not None and _parallel(axis.axis, host.moment_axis)
+            runs[axis.sqa_id] = {"nsp": 4, "source": "host" if own else "host_axis"}
+    return runs
 
 
 # --------------------------------------------------------------------------- plan helpers
-def _impurity_label(element: str, site: int, number: int, taken: set[str]) -> str:
-    for candidate in (f"{element}k{site}s{number}", f"{element[:1]}{site}_{number}", f"I{site}_{number}"):
-        if len(candidate) <= MAX_LABEL and candidate.lower() not in taken:
-            return candidate
-    raise SLCStageError("cannot build a unique impurity label within the 8-character limit")
-
-
 def _alat(vector: np.ndarray, alat: float) -> list[float]:
     return [float(round(value / alat, 14)) + 0.0 for value in vector]
+
+
+def _zone_candidates(
+    host: HostCalculation, center: np.ndarray, shells: int, radius: float
+) -> list[tuple[tuple[float, float, float], str]]:
+    """Lattice sites around ``center`` (Å): enough for ``shells`` shells and ``radius`` Å."""
+
+    center_alat = tuple(_alat(center, host.alat))
+    reach = max(radius, host.alat) * 1.05 + 1e-6
+    while reach <= 50 * host.alat:
+        candidates = [
+            (tuple(_alat(position, host.alat)), host.labels[host.izp[basis] - 1])
+            for basis, _translation, position in sites_within(host.crystal, center, reach)
+        ]
+        found = neighbour_shells(candidates, [center_alat], exclude=host.is_empty_sphere)  # type: ignore[list-item]
+        if len(found) > shells and found[-1][0] * host.alat > radius:
+            return candidates  # type: ignore[return-value]
+        reach *= 1.5
+    raise SLCStageError("cannot find enough neighbour shells for the self-consistent zone")
+
+
+def _embedded_sites(host: HostCalculation, config: SLCConfig, site: int) -> list[EmbeddedSite]:
+    """The displaced site (``<El>-K001``) and, for ECA, its zone (``<El>-G###``)."""
+
+    center = host.crystal.cartesian(site)
+    center_alat = round_alat(_alat(center, host.alat))
+    label_k = host.labels[host.izp[site] - 1]
+    taken = {label.lower() for label in host.labels}
+    element = host.element(label_k)
+    sites = [EmbeddedSite(make_label(element, "displaced", 1, taken), label_k, element, center_alat, "displaced")]
+    policy = config.zone_policy()
+    if config.mode != "ECA" or (policy.scf_radius == 0 and policy.scf_shells == 0):
+        return sites
+    candidates = _zone_candidates(host, center, policy.scf_shells, policy.scf_radius)
+    try:
+        shells = initial_shells(policy, candidates, [center_alat], alat=host.alat, exclude=host.is_empty_sphere)
+        zone = select_zone(candidates, [center_alat], shells_count=shells, exclude=host.is_empty_sphere)
+    except ZoneError as exc:
+        raise SLCStageError(str(exc)) from exc
+    for number, member in enumerate(zone, start=1):
+        element = host.element(member.host_label)
+        sites.append(
+            EmbeddedSite(make_label(element, "zone", number, taken), member.host_label, element,
+                         round_alat(member.position_alat), "zone", member.shell)
+        )
+    return sites
 
 
 def _family_payload(
@@ -360,8 +264,8 @@ def _family_payload(
     keys = triple_keys(
         crystal,
         [site],
-        pair_cutoff=config.pair_cutoff * alat,
-        site_cutoff=config.site_cutoff * alat,
+        pair_cutoff=config.bond_cutoff,
+        site_cutoff=config.displacement_cutoff,
         include_onsite=config.include_onsite,
         both_orientations=False,
     )
@@ -382,33 +286,17 @@ def _family_payload(
             }
         )
     center = crystal.cartesian(site)
-    inclu = sites_within(crystal, center, config.eca_radius * alat) if config.mode == "ECA" else sites_within(crystal, center, 0.0)
-    taken = {label.lower() for label in host.labels}
-    impurities = []
-    for number, (basis, translation, position) in enumerate(inclu):
-        host_label = host.labels[host.izp[basis] - 1]
-        element = re.match(r"[A-Z][a-z]?", host.type_symbol(host_label) or host_label)
-        label = _impurity_label(element.group(0) if element else "X", site, number, taken)
-        taken.add(label.lower())
-        impurities.append(
-            {
-                "label": label,
-                "host_label": host_label,
-                "basis": basis,
-                "translation": list(translation),
-                "position_alat": _alat(position, alat),
-            }
-        )
     family_id = f"{sqa_id}-k{site}"
     pair_document = {
         "family_id": family_id,
         "sqa_id": sqa_id,
         "site": site,
         "alat": alat,
-        "pair_cutoff_alat": config.pair_cutoff,
-        "site_cutoff_alat": config.site_cutoff,
+        "bond_cutoff_angstrom": config.bond_cutoff,
+        "displacement_cutoff_angstrom": config.displacement_cutoff,
         "pairs": pairs,
     }
+    inclu = [item.to_dict() for item in _embedded_sites(host, config, site)]
     family = {
         "family_id": family_id,
         "sqa_id": sqa_id,
@@ -416,7 +304,8 @@ def _family_payload(
         "site": site,
         "site_id": f"k{site}",
         "disp_site_alat": _alat(center, alat),
-        "inclu": impurities,
+        "inclu": inclu,
+        "scf_shells": max([item["shell"] for item in inclu] + [0]),
         "n_pairs": len(pairs),
     }
     return family, pair_document
@@ -425,7 +314,7 @@ def _family_payload(
 def _check_hopping_shells(host: HostCalculation, config: SLCConfig, site: int) -> None:
     """A displacement must not move a neighbour across the hopping radius sqrt(r2)."""
 
-    r2 = host.input_nml.get("lattice", {}).get("r2")
+    r2 = host.lattice().get("r2")
     if r2 is None:
         return
     radius = float(r2) ** 0.5
@@ -466,6 +355,19 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _inherited(host: EmbeddingHost) -> dict[str, Any]:
+    """Solver settings the embedded runs inherit (recorded in the manifest)."""
+
+    control = host.input_nml.get("control", {})
+    keys = ("nsp", "lld", "recur", "intersite_mode", "exchange_integration")
+    result = {name: control.get(name) for name in keys if control.get(name) is not None}
+    result.update({str(name): value for name, value in host.input_nml.get("hamiltonian", {}).items()})
+    backend = host.lattice().get("strux_backend")
+    if backend is not None:
+        result["strux_backend"] = backend
+    return result
+
+
 # --------------------------------------------------------------------------- prepare
 @dataclass(frozen=True)
 class SLCPreparation:
@@ -489,23 +391,15 @@ def plan_stage(host_dir: str | Path, config: SLCConfig) -> tuple[HostCalculation
     """Build the host model, the symmetry plan and the in-memory manifest (no files)."""
 
     host = read_host(host_dir, magnetic_signs=config.magnetic_signs)
-    if not config.soc and host.nsp not in (None, 1):
-        raise SLCStageError(f"soc=False needs a collinear scalar-relativistic host (nsp=1), found nsp={host.nsp}")
+    soc = host.soc
     plan = build_symmetry_plan(
         host.crystal,
-        soc=config.soc,
+        soc=soc,
         symprec=config.symprec,
         mag_symprec=config.mag_symprec,
         sqa_axes=config.sqa_axes,
     )
-    if config.soc and config.nsp == 2:
-        if any(axis.sqa_id != "z" for axis in plan.axes):
-            raise SLCStageError(
-                "rslmto.nsp=2 fixes the spin axis to +z, but this crystal needs the axes "
-                + ", ".join(axis.sqa_id for axis in plan.axes) + "; use nsp=4"
-            )
-        if host.nsp != 2:
-            raise SLCStageError(f"rslmto.nsp=2 reuses the host directly, which must be an nsp=2 run (found nsp={host.nsp})")
+    runs = axis_runs(host, plan)
     symmetry = plan.to_dict()
     stage_identity = {
         "schema": SLC_STAGE_SCHEMA,
@@ -521,7 +415,7 @@ def plan_stage(host_dir: str | Path, config: SLCConfig) -> tuple[HostCalculation
     jobs: list[dict[str, Any]] = []
     host_axis_jobs: dict[str, str] = {}
     for axis in plan.axes:
-        if config.soc and config.nsp == 4 and axis.sqa_id not in config.reuse_host_axis:
+        if runs[axis.sqa_id]["source"] == "host_axis":
             payload = {"phase": "host_axis", "sqa_id": axis.sqa_id}
             job_id = _job_id(stage_id, payload)
             host_axis_jobs[axis.sqa_id] = job_id
@@ -542,6 +436,7 @@ def plan_stage(host_dir: str | Path, config: SLCConfig) -> tuple[HostCalculation
             )
     for site_spec in plan.sites:
         axis = plan.axis(site_spec.sqa_id)
+        nsp = runs[axis.sqa_id]["nsp"]
         _check_hopping_shells(host, config, site_spec.site)
         family, pair_document = _family_payload(host, config, axis.sqa_id, axis.axis, site_spec.site)
         pair_documents[family["family_id"]] = pair_document
@@ -559,9 +454,9 @@ def plan_stage(host_dir: str | Path, config: SLCConfig) -> tuple[HostCalculation
                 "path": f"jobs/reference/{axis.sqa_id}/k{site_spec.site}",
                 "parents": [parent] if parent else [],
                 "mode": config.mode,
-                "pre_processing": "newclubulk",
-                "use_soc": config.soc,
-                "nsp": config.nsp,
+                "pre_processing": host.embed_preprocessing,
+                "use_soc": soc,
+                "nsp": nsp,
                 "u_alat": 0.0,
                 "sign": 0,
                 "disp_site_alat": family["disp_site_alat"],
@@ -603,9 +498,9 @@ def plan_stage(host_dir: str | Path, config: SLCConfig) -> tuple[HostCalculation
                             "parents": [reference_id],
                             "mode": config.mode,
                             "slc_mode": config.mode.lower(),
-                            "pre_processing": "newclubulk" if config.mode == "ECA" else "none",
-                            "use_soc": config.soc,
-                            "nsp": config.nsp,
+                            "pre_processing": host.embed_preprocessing if config.mode == "ECA" else "none",
+                            "use_soc": soc,
+                            "nsp": nsp,
                             "disp_site_alat": family["disp_site_alat"],
                             "disp_vec_alat": [float(value) for value in disp_vec],
                             "state": "planned",
@@ -617,16 +512,20 @@ def plan_stage(host_dir: str | Path, config: SLCConfig) -> tuple[HostCalculation
         "created_at": _now(),
         "software": _software(),
         "rslmto_commit_expected": config.rslmto_commit,
+        "soc": soc,
         "host": {
             "path": str(host.path),
             "files": dict(host.files),
             "alat_angstrom": host.alat,
             "fermi_ry": host.fermi,
             "nsp": host.nsp,
+            "moment_axis": None if host.moment_axis is None else list(host.moment_axis),
             "labels": list(host.labels),
             "izp": list(host.izp),
             "magnetic_signs": list(host.crystal.signs),
+            "inherited": _inherited(host),
         },
+        "axis_runs": runs,
         "config": config.to_dict(),
         "symmetry": {
             "file": SYMMETRY_FILENAME,
@@ -683,60 +582,19 @@ def _counts(manifest: Mapping[str, Any]) -> dict[str, int]:
 
 
 # --------------------------------------------------------------------------- materialization
-def _rslmto(config: Mapping[str, Any], key: str) -> Any:
-    return config["rslmto"][key]
-
-
-def _lattice_items(
-    host: HostCalculation,
-    *,
-    config: Mapping[str, Any],
-    family: Mapping[str, Any] | None,
-    pairs: Mapping[str, Any] | None,
-    disp_vec: Sequence[float] | None,
+def _slc_array_items(
+    family: Mapping[str, Any], pairs: Mapping[str, Any], disp_vec: Sequence[float] | None, embedded: Mapping[str, Any]
 ) -> list[tuple[str, Any]]:
-    group = host.input_nml.get("lattice", {})
-    host_ct = [float(value) for value in _as_list(group.get("ct"))] or [3.0]
-    while len(host_ct) < len(host.labels):
-        host_ct.append(host_ct[-1])
-    impurities = list(family["inclu"]) if family else []
-    ct = host_ct[: len(host.labels)] + [host_ct[host.labels.index(item["host_label"])] for item in impurities]
-    items: list[tuple[str, Any]] = [("ntype", len(host.labels) + len(impurities))]
-    if family is not None:
-        items.append(("nclu", len(impurities)))
-        items.append(("npair_pos", len(pairs["pairs"])))
-    items.extend(_group_items(group, drop=_CONTROLLED_LATTICE))
-    items.append(("strux_backend", str(config["rslmto"].get("strux_backend", "legacy"))))
-    items.append(("ct", RawValue(", ".join(_fortran_scalar(value) for value in ct))))
-    if "r2" in {str(key).lower() for key in group}:
-        items.append(("r2", float(group["r2"])))
-    if family is not None:
-        for number, item in enumerate(impurities, start=1):
-            items.append((f"inclu({number}, :)", RawValue(_vector(item["position_alat"]))))
-        for number, entry in enumerate(pairs["pairs"], start=1):
-            items.append((f"pair_ri({number}, :)", RawValue(_vector(entry["ri_alat"]))))
-            items.append((f"pair_rj({number}, :)", RawValue(_vector(entry["rj_alat"]))))
-        items.append(("ndisp", 1))
-        items.append(("disp_site(1, :)", RawValue(_vector(family["disp_site_alat"]))))
-        items.append(("disp_vec(1, :)", RawValue(_vector(disp_vec if disp_vec is not None else (0.0, 0.0, 0.0)))))
-        items.append(("local_strux", "site"))
-        items.append(("local_radius", float(config["rslmto"].get("local_radius", 0.0))))
+    items: list[tuple[str, Any]] = []
+    for number, entry in enumerate(pairs["pairs"], start=1):
+        items.append((f"pair_ri({number}, :)", RawValue(vector_text(entry["ri_alat"]))))
+        items.append((f"pair_rj({number}, :)", RawValue(vector_text(entry["rj_alat"]))))
+    items.append(("ndisp", 1))
+    items.append(("disp_site(1, :)", RawValue(vector_text(family["disp_site_alat"]))))
+    items.append(("disp_vec(1, :)", RawValue(vector_text(disp_vec if disp_vec is not None else (0.0, 0.0, 0.0)))))
+    items.append(("local_strux", "site"))
+    items.append(("local_radius", float(embedded["local_radius"])))
     return items
-
-
-def _common_control(config: Mapping[str, Any], nsp: int) -> dict[str, Any]:
-    rslmto = config["rslmto"]
-    control = {
-        "nsp": nsp,
-        "keep_input": True,
-        "strict_out_names": True,
-        "recur": str(rslmto["recur"]),
-        "lld": int(rslmto["lld"]),
-    }
-    for key in ("intersite_mode", "exchange_integration"):
-        if rslmto.get(key) is not None:
-            control[key] = str(rslmto[key])
-    return control
 
 
 def _write_job(directory: Path, files: Mapping[str, str | Path]) -> dict[str, str]:
@@ -765,13 +623,9 @@ def _write_job(directory: Path, files: Mapping[str, str | Path]) -> dict[str, st
 def _host_from_manifest(manifest: Mapping[str, Any]) -> HostCalculation:
     host_info = manifest["host"]
     host = read_host(host_info["path"], magnetic_signs=host_info["magnetic_signs"])
-    if host.files != host_info["files"]:
+    if dict(host.files) != dict(host_info["files"]):
         raise SLCStageError("host files changed since the stage was prepared; prepare a new stage")
     return host
-
-
-def _type_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
 
 
 def _materialize(
@@ -782,7 +636,7 @@ def _materialize(
     families: Mapping[str, dict[str, Any]],
     jobs_by_id: Mapping[str, Mapping[str, Any]],
 ) -> None:
-    config = manifest["config"]
+    embedded = manifest["config"]["embedded"]
     directory = stage_path(root, job["path"])
     files: dict[str, str | Path] = {}
     if host.path.joinpath("lattice.nml").is_file():
@@ -790,77 +644,68 @@ def _materialize(
     axis = job.get("axis") if job.get("use_soc") else None
     phase = job["phase"]
     staged_from: dict[str, str] = {}
-    if phase == "host_axis":
-        for label in host.labels:
-            files[f"{label}.nml"] = patch_type_file(_type_text(host.type_files[label]), symbol=label, mom=axis)
-        control = _common_control(config, 4)
-        control["calctype"] = "B"
-        overrides = {
-            "control": control,
-            "calculation": {"pre_processing": "bravais", "post_processing": None},
-            "self": {"nstep": int(config["rslmto"]["nstep_host_axis"])},
-            "mix": {"beta": float(config["rslmto"]["mix_beta"]), "mixtype": str(config["rslmto"]["mixtype"])},
-            "hamiltonian": {"hoh": bool(config["rslmto"]["hoh"])},
-            "energy": {"fermi": host.fermi},
-        }
-        files["input.nml"] = render_input(
-            host,
-            lattice_items=_lattice_items(host, config=config, family=None, pairs=None, disp_vec=None),
-            labels=host.labels,
-            overrides=overrides,
-        )
-    else:
-        family = families[job["family_id"]]
-        pairs = json.loads(stage_path(root, family["pairs_file"]).read_text(encoding="utf-8"))
-        if phase == "reference":
-            parent_dir = stage_path(root, jobs_by_id[job["parents"][0]]["path"]) if job["parents"] else None
-
-            def host_type(label: str) -> Path:
-                if parent_dir is None:
-                    return host.type_files[label]
-                return parent_dir / f"{label}_out.nml"
-
-            fermi = read_fermi(parent_dir) if parent_dir is not None else host.fermi
+    try:
+        if phase == "host_axis":
             for label in host.labels:
-                files[f"{label}.nml"] = patch_type_file(_type_text(host_type(label)), symbol=label, mom=axis)
-            for item in family["inclu"]:
-                files[f"{item['label']}.nml"] = patch_type_file(_type_text(host_type(item["host_label"])), symbol=item["label"], mom=axis)
-            family["fermi_ry"] = fermi
-            nstep = int(config["rslmto"]["nstep_eca"])
+                files[f"{label}.nml"] = patch_type_file(host.type_files[label].read_text(encoding="utf-8"), symbol=label, mom=axis)
+            overrides = {
+                "control": {"calctype": "B", "nsp": 4, "keep_input": True, "strict_out_names": True},
+                "calculation": {"pre_processing": "bravais", "post_processing": None},
+                "self": {"nstep": int(embedded["host_axis_steps"])},
+                "energy": {"fermi": host.fermi},
+            }
+            files["input.nml"] = render_input(
+                host.input_nml, lattice_items=group_items(host.lattice()), labels=host.labels, overrides=overrides
+            )
         else:
-            reference = jobs_by_id[job["parents"][0]]
-            reference_dir = stage_path(root, reference["path"])
-            fermi = float(family["fermi_ry"])
-            for label in host.labels:
-                files[f"{label}.nml"] = reference_dir / f"{label}.nml"
-            for item in family["inclu"]:
-                source = reference_dir / f"{item['label']}_out.nml"
-                files[f"{item['label']}.nml"] = source
-                staged_from[f"{item['label']}.nml"] = hash_file(source)
-            nstep = int(config["rslmto"]["nstep_eca"]) if job["mode"] == "ECA" else 1
-        control = _common_control(config, int(job["nsp"]))
-        control["calctype"] = "I"
-        if phase == "displaced":
-            control["slc_mode"] = job["slc_mode"]
-            if job["mode"] == "ECA" and int(job["nsp"]) >= 3:
-                control["density_policy"] = "constrained_spiral"
-        calculation = {"pre_processing": job["pre_processing"], "post_processing": "exchange"}
-        overrides = {
-            "control": control,
-            "calculation": calculation,
-            "self": {"nstep": nstep},
-            "mix": {"beta": float(config["rslmto"]["mix_beta"]), "mixtype": str(config["rslmto"]["mixtype"])},
-            "hamiltonian": {"hoh": bool(config["rslmto"]["hoh"])},
-            # pinned like rsutil.impurity: an explicit bulk fix_fermi = .false. must not leak in
-            "energy": {"fermi": fermi, "fix_fermi": True},
-        }
-        labels = list(host.labels) + [item["label"] for item in family["inclu"]]
-        files["input.nml"] = render_input(
-            host,
-            lattice_items=_lattice_items(host, config=config, family=family, pairs=pairs, disp_vec=job.get("disp_vec_alat")),
-            labels=labels,
-            overrides=overrides,
-        )
+            family = families[job["family_id"]]
+            pairs = json.loads(stage_path(root, family["pairs_file"]).read_text(encoding="utf-8"))
+            sites = [EmbeddedSite.from_dict(item) for item in family["inclu"]]
+            if phase == "reference":
+                parent_dir = stage_path(root, jobs_by_id[job["parents"][0]]["path"]) if job["parents"] else None
+                if parent_dir is None:
+                    host_sources = dict(host.type_files)
+                    fermi = host.fermi
+                else:
+                    host_sources = {label: parent_dir / f"{label}_out.nml" for label in host.labels}
+                    fermi = read_fermi(parent_dir)
+                sources = {site.label: host_sources[site.host_label] for site in sites}
+                family["fermi_ry"] = fermi
+                nstep = int(embedded["self_steps"])
+            else:
+                reference_dir = stage_path(root, jobs_by_id[job["parents"][0]]["path"])
+                fermi = float(family["fermi_ry"])
+                host_sources = {label: reference_dir / f"{label}.nml" for label in host.labels}
+                sources = {site.label: reference_dir / f"{site.label}_out.nml" for site in sites}
+                staged_from = {f"{label}.nml": hash_file(path) for label, path in sources.items()}
+                nstep = int(embedded["self_steps"]) if job["mode"] == "ECA" else 1
+            files.update(type_files(host, sites, sources=sources, host_sources=host_sources, mom=axis))
+            control: dict[str, Any] = {}
+            if int(job["nsp"]) != host.nsp:
+                control["nsp"] = int(job["nsp"])  # derived nsp=4 axis host
+            for key in ("intersite_mode", "exchange_integration"):
+                if embedded.get(key) is not None:
+                    control[key] = str(embedded[key])
+            if phase == "displaced":
+                control["slc_mode"] = job["slc_mode"]
+                if job["mode"] == "ECA" and int(job["nsp"]) >= 3:
+                    control["density_policy"] = "constrained_spiral"
+            files["input.nml"] = embedded_input(
+                host,
+                sites,
+                nstep=nstep,
+                mixing_beta=embedded.get("mixing_beta"),
+                mixtype=embedded.get("mixtype"),
+                keep_input=True,
+                post_processing="exchange",
+                pre_processing=job["pre_processing"],
+                size_items=[("npair_pos", len(pairs["pairs"]))],
+                array_items=_slc_array_items(family, pairs, job.get("disp_vec_alat"), embedded),
+                control=control,
+                fermi=fermi,
+            )
+    except (HostError, NamelistError) as exc:
+        raise SLCStageError(str(exc)) from exc
     hashes = _write_job(directory, files)
     job["inputs"] = hashes
     if staged_from:
@@ -878,8 +723,9 @@ def advance_slc_stage(
     the converged reference of their own (axis, k) family.  With
     ``accept_not_converged`` a parent whose outputs are valid but whose SCF
     ended ``converged=F`` is accepted too, provided its residual history passes
-    ``parser.scf_acceptance`` (small and not diverging); the acceptance is recorded in the
-    child job (``accepted_parents``) and therefore in the manifest.
+    :func:`rsutil.embedding.scf.scf_acceptance` (small and not diverging); the
+    acceptance is recorded in the child job (``accepted_parents``) and therefore
+    in the manifest.
     """
 
     manifest, root = load_stage(stage)
@@ -908,102 +754,20 @@ def advance_slc_stage(
 
 
 # --------------------------------------------------------------------------- slurm
-@dataclass(frozen=True)
-class SLCSlurmRender:
-    phase: str
-    run_list_path: Path
-    script_path: Path
-    array_size: int
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "phase": self.phase,
-            "run_list_path": str(self.run_list_path),
-            "script_path": str(self.script_path),
-            "array_size": self.array_size,
-        }
-
-
-_WRAPPER = r'''python - "$COMMAND_JSON" <<'PY'
-import json
-import os
-import socket
-import subprocess
-import sys
-import tempfile
-from datetime import datetime, timezone
-from pathlib import Path
-
-execution_path = Path(os.environ["RSUTIL_EXECUTION_PATH"])
-command = json.loads(sys.argv[1])
-identity = {
-    "slc_stage_id": os.environ.get("RSUTIL_SLC_STAGE_ID"),
-    "job_id": os.environ.get("RSUTIL_SLC_JOB_ID"),
-    "phase": os.environ.get("RSUTIL_SLC_PHASE"),
-    "array_index": os.environ.get("RSUTIL_SLC_ARRAY_INDEX"),
-}
-slurm = {key: value for key, value in {
-    "job_id": os.environ.get("SLURM_JOB_ID"),
-    "array_job_id": os.environ.get("SLURM_ARRAY_JOB_ID"),
-    "array_task_id": os.environ.get("SLURM_ARRAY_TASK_ID"),
-}.items() if value is not None}
-def atomic_record(payload):
-    fd, name = tempfile.mkstemp(prefix="." + execution_path.name + ".", dir=str(execution_path.parent), text=True)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream, indent=2, sort_keys=True)
-            stream.write("\n")
-        os.replace(name, execution_path)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
-base = {
-    "schema_version": "%(schema)s",
-    "identity": identity,
-    "slurm": slurm,
-    "command": command,
-    "cwd": os.getcwd(),
-    "hostname": socket.gethostname(),
-    "started_at": datetime.now(timezone.utc).isoformat(),
-}
-atomic_record({**base, "status": "running", "finished_at": None, "return_code": None, "signal": None})
-try:
-    with open("rslmto.log", "w", encoding="utf-8") as log:
-        return_code = subprocess.run(command, cwd=os.getcwd(), stdout=log, stderr=subprocess.STDOUT, check=False).returncode
-    error = None
-except OSError as exc:
-    return_code = 127
-    error = {"type": exc.__class__.__name__, "message": str(exc)}
-signal = -return_code if return_code < 0 else None
-payload = {**base, "status": "success" if return_code == 0 else "failure",
-           "finished_at": datetime.now(timezone.utc).isoformat(), "return_code": return_code, "signal": signal}
-if error is not None:
-    payload["error"] = error
-atomic_record(payload)
-raise SystemExit(return_code)
-PY
-'''
-
-
 def render_slc_slurm(
     stage: str | Path,
     *,
     phase: str,
     executable: str | Path | Sequence[str],
-    launcher: str | Sequence[str] | None = None,
-    arguments: Sequence[str] = ("input.nml",),
     only_pending: bool = True,
-    job_name: str | None = None,
-    partition: str | None = None,
-    account: str | None = None,
-    time_limit: str | None = None,
-    resources: Mapping[str, Any] | None = None,
-    environment_preamble: str | Sequence[str] | None = None,
+    **options: Any,
 ) -> SLCSlurmRender:
     """Render a Slurm array for the materialized jobs of one phase.
 
     With ``only_pending`` (default) converged jobs are skipped, so the same
-    command produces the resubmission list after failures.
+    command produces the resubmission list after failures.  ``options`` are
+    those of :func:`rsutil.embedding.stage.render_array` (``launcher``,
+    ``partition``, ``account``, ``time_limit``, ``resources``, ...).
     """
 
     if phase not in PHASES:
@@ -1017,53 +781,7 @@ def render_slc_slurm(
     ]
     if not jobs:
         raise SLCStageError(f"no {'pending ' if only_pending else ''}materialized {phase} jobs to render")
-    destination = root / "slurm" / phase
-    run_list = destination / RUN_LIST_FILENAME
-    script = destination / SCRIPT_FILENAME
-    rows = ["array_index\tjob_id\tphase\tpath"]
-    for index, job in enumerate(jobs):
-        fields = [str(index), job["job_id"], phase, job["path"]]
-        if any(any(char in value for char in "\t\r\n") for value in fields):
-            raise SLCStageError("run-list fields cannot contain tabs or newlines")
-        rows.append("\t".join(fields))
-    _atomic_write(run_list, "\n".join(rows) + "\n")
-    command = _command_tokens(launcher, required=False, name="launcher") + _executable_tokens(executable) + [str(item) for item in arguments]
-    default_name = f"slc-{phase}-{str(manifest['stage_id'])[:8]}"
-    directives = [
-        f"#SBATCH --job-name={_job_name(job_name or default_name)}",
-        f"#SBATCH --array=0-{len(jobs) - 1}",
-    ]
-    for option, value in (("partition", partition), ("account", account), ("time", time_limit)):
-        if value is not None:
-            directives.append(f"#SBATCH --{option}={_safe_directive(value, option)}")
-    for key, value in (resources or {}).items():
-        directives.append(f"#SBATCH --{str(key).replace('_', '-')}={_safe_directive(value, str(key))}")
-    lines = ["#!/usr/bin/env bash", *directives, "set -euo pipefail", ""]
-    preamble = _preamble_lines(environment_preamble)
-    if preamble:
-        lines.extend(["# User-supplied environment preamble", *preamble, ""])
-    lines.extend(
-        [
-            f"STAGE_ROOT={shlex.quote(root.as_posix())}",
-            f"RUN_LIST={shlex.quote(run_list.as_posix())}",
-            'TASK_ID="${SLURM_ARRAY_TASK_ID:?SLURM_ARRAY_TASK_ID is required}"',
-            'IFS=$\'\\t\' read -r ARRAY_INDEX JOB_ID PHASE JOB_PATH < <(sed -n "$((TASK_ID + 2))p" "$RUN_LIST")',
-            'if [[ -z "${JOB_PATH:-}" || "$ARRAY_INDEX" != "$TASK_ID" ]]; then echo "task $TASK_ID not in run list" >&2; exit 2; fi',
-            'RUN_DIR="$STAGE_ROOT/$JOB_PATH"',
-            'if [[ ! -d "$RUN_DIR" ]]; then echo "job directory missing: $RUN_DIR" >&2; exit 3; fi',
-            "export RSUTIL_SLC_STAGE_ID=" + shlex.quote(str(manifest["stage_id"])),
-            'export RSUTIL_SLC_JOB_ID="$JOB_ID"',
-            'export RSUTIL_SLC_PHASE="$PHASE"',
-            'export RSUTIL_SLC_ARRAY_INDEX="$ARRAY_INDEX"',
-            'export RSUTIL_EXECUTION_PATH="$RUN_DIR/rsutil_execution.json"',
-            'cd -- "$RUN_DIR"',
-            f"COMMAND_JSON={shlex.quote(json.dumps(command, separators=(',', ':')))}",
-            _WRAPPER % {"schema": EXECUTION_SCHEMA_VERSION},
-        ]
-    )
-    _atomic_write(script, "\n".join(lines))
-    script.chmod(script.stat().st_mode | 0o111)
-    return SLCSlurmRender(phase, run_list, script, len(jobs))
+    return render_array(root, stage_kind="slc", stage_id=str(manifest["stage_id"]), phase=phase, jobs=jobs, executable=executable, **options)
 
 
 __all__ = [
@@ -1073,6 +791,7 @@ __all__ = [
     "SLCSlurmRender",
     "SLCStageError",
     "advance_slc_stage",
+    "axis_runs",
     "patch_type_file",
     "plan_stage",
     "prepare_slc_stage",

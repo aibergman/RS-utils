@@ -182,14 +182,19 @@ use the host calculation's Cartesian frame and origin.
     rsutil setup impurity --host tmp/fccCu --xyz impurity.xyz \
         --output tmp/Cu_imp --scf-radius 4.0
 
-Without ``--scf-radius``, only the XYZ impurity sites are self-consistent.
-With a positive radius, host sites within that distance of any listed impurity
-are added to the ``inclu`` list and each receives its own host-like atom type.
-Empty spheres are excluded from the grown host region. The command sets
-``calctype='I'``, chooses ``newclubulk`` or ``newclusurf`` from the host, fixes
-the host Fermi level, stages converged host potentials, and generates seed atom
-files for the added types. The output includes ``impurity_sites.xyz`` with the
-resolved site positions and ``impurity_setup.json`` with a setup manifest.
+Without ``--scf-radius`` or ``--scf-shells``, only the XYZ impurity sites are
+self-consistent. With a positive radius (or a number of neighbour shells), the
+host sites within that distance (or in those shells) of any listed impurity are
+added to the ``inclu`` list and each receives its own host-like atom type.
+Empty spheres are excluded from the grown host region. The deck inherits every
+solver setting of the host (``nsp``, ``lld``, ``recur``, ``hoh``, ...) and changes
+only the embedding keys: it sets ``calctype='I'``, chooses ``newclubulk`` or
+``newclusurf`` from the host, fixes the host Fermi level (``fix_fermi``),
+stages converged host potentials, and generates seed atom files for impurity
+elements the host does not contain. Layered hosts (``calctype='L'``) are
+refused: rslmtoasa has no cluster pre-processing for them yet. The output
+includes ``impurity_sites.xyz`` with the resolved site positions and
+``impurity_setup.json`` with a setup manifest.
 
 The host ``clust`` file defines the available sites and limits the largest
 usable growth radius. Every selected site becomes a distinct self-consistent
@@ -203,8 +208,34 @@ Options:
 * ``--output DIR`` (required): new impurity calculation directory.
 * ``--scf-radius R``: also make host sites within ``R`` Å of an impurity
   self-consistent (default 0: none).
+* ``--scf-shells N``: alternatively, the first ``N`` neighbour shells.
 * ``--self-steps N``: impurity SCF steps (default 100).
 * ``--mixing-beta B``: impurity mixing parameter (default 0.1).
+* ``--mixtype linear|broyden``: impurity mixing scheme (default: the host's).
+
+Impurity stages
+---------------
+
+``rsutil impurity`` runs the same setup as an HT stage (manifest with
+provenance, Slurm arrays, file-based status with SCF convergence checks):
+
+.. code-block:: bash
+
+    rsutil impurity prepare HOST --xyz impurity.xyz --destination imp-runs --expand
+    rsutil impurity render-slurm STAGE --executable rslmto.x --partition main
+    rsutil impurity status STAGE
+    rsutil impurity advance STAGE       # check the newest run; plan the next shell if needed
+    rsutil impurity collect STAGE --output impurity.json
+
+With ``--expand`` the self-consistent zone grows by one neighbour shell (the
+new run restarts from the previous potentials) while the moments or charge
+transfers of its outermost shell still differ from the host by more than
+``--moment-tolerance`` (default 0.01 μB) or ``--charge-tolerance`` (default
+0.005 e), up to ``--max-shells`` (default 4). A run whose SCF ended
+``converged=F`` is used only with ``--accept-not-converged`` and only when its
+last residual is at most 1e-6 and not growing. ``collect`` reports the
+moments and charges of every self-consistent site and their deviation from
+the host.
 
 Band and DOS
 ------------
