@@ -182,6 +182,7 @@ def run_fake_job(
     return_code: int = 0,
     drop_last_pair: bool = False,
     scf_diffs: Sequence[float] | None = None,
+    eq_columns: str = "cr_eq",
 ) -> Path:
     job_dir = stage_path(root, job["path"])
     if scf_diffs is None:
@@ -243,9 +244,15 @@ def run_fake_job(
             i = cluster_index(entry["ri_alat"])
             j = cluster_index(entry["rj_alat"])
             actual_i, actual_j = ri / alat, rj / alat
+            # columns 12-17: cr_eq (rslmtoasa >= de174af), cr (bd217c7 and older) or garbage (tests)
+            eq_i, eq_j = {
+                "cr_eq": (np.asarray(entry["ri_alat"]), np.asarray(entry["rj_alat"])),
+                "cr": (actual_i, actual_j),
+                "bad": (actual_i + 0.25, actual_j),
+            }[eq_columns]
             lines.append(
                 f"{number:8d}{i:8d}{j:8d}{1:6d}{1:6d}"
-                + _fmt(actual_i) + _fmt(actual_j) + _fmt(actual_i) + _fmt(actual_j)  # columns 12-17 repeat cr (upstream)
+                + _fmt(actual_i) + _fmt(actual_j) + _fmt(eq_i) + _fmt(eq_j)
                 + _fmt(masked.ravel()) + _fmt([J]) + _fmt(Dm) + _fmt(_mask(A, axis).ravel())
             )
         (job_dir / "jtens.out").write_text("\n".join(lines) + "\n")

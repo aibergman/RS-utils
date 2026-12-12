@@ -395,3 +395,26 @@ def test_diverging_scf_is_never_accepted(host, tmp_path):
         SLCTensor.from_stage(prep.stage_root, accept_not_converged=True)
     job_dir = prep.stage_root / next(item.path for item in stage_status(prep.stage_root) if item.phase == "displaced")
     assert parse_scf_history(job_dir)["growth"] == pytest.approx(5.1e-3 / 1.2e-5)
+
+
+@pytest.mark.parametrize("columns, state", [("cr_eq", "converged"), ("cr", "converged"), ("bad", "invalid")])
+def test_jtens_equilibrium_columns_are_cross_checked(host, tmp_path, columns, state):
+    """rslmtoasa de174af writes cr_eq into jtens.out columns 12-17; bd217c7 wrote cr.
+    Both are accepted (cluster_map.out is authoritative); anything else is invalid."""
+
+    prep = prepare_slc_stage(host, _config(), tmp_path / "slc")
+    crystal = read_host(host).crystal
+    run_phase(prep.stage_root, "reference", TensorModel(), crystal)
+    advance_slc_stage(prep.stage_root)
+    run_phase(prep.stage_root, "displaced", TensorModel(), crystal, eq_columns=columns)
+    displaced = [item for item in stage_status(prep.stage_root) if item.phase == "displaced"]
+    assert displaced and {item.state for item in displaced} == {state}
+    if state == "converged":
+        assert {item.details["jtens_eq_columns"] for item in displaced} == {columns}
+        manifest, root = load_stage(prep.stage_root)
+        job = next(job for job in manifest["jobs"] if job["phase"] == "displaced")
+        parsed = parse_jtens(stage_path(root, job["path"]) / "jtens.out")
+        moved = np.any(np.abs(parsed.r_i - parsed.r_i_eq) > 1e-9)
+        assert moved == (columns == "cr_eq")  # the old binaries hide the displacement in 12-17
+    else:
+        assert any("columns 12-17" in message for item in displaced for message in item.messages)

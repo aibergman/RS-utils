@@ -6,10 +6,11 @@ Files (rslmtoasa ``docs/slc_finite_displacement.md`` §5):
     ``#`` header and one row of 39 columns per pair: pair number, cluster
     indices i/j, types, actual positions, (nominally) equilibrium positions,
     ``T`` row-major, ``J``, ``D``, ``A`` row-major.  Components that LKAG does
-    not define for the spin axis are ``NaN``.  Columns 12-17 currently repeat
-    the actual positions (``write_jtens_row`` writes ``cr`` twice), so pairs are
-    identified by the pair number and the equilibrium positions come from
-    ``cluster_map.out``.
+    not define for the spin axis are ``NaN``.  Up to rslmtoasa ``bd217c7``
+    columns 12-17 repeated the actual positions; ``de174af`` writes ``cr_eq``.
+    Equilibrium positions are always taken from ``cluster_map.out`` (via the
+    cluster indices) and columns 12-17 are cross-checked against it: they must
+    equal ``cr_eq`` (or, for the old binaries, ``cr``).
 ``cluster_map.out``
     One row per cluster site with ``cr_eq`` and ``cr``.
 ``report.out``
@@ -96,6 +97,8 @@ class JtensData:
     iz_j: np.ndarray
     r_i: np.ndarray
     r_j: np.ndarray
+    r_i_eq: np.ndarray
+    r_j_eq: np.ndarray
     T: np.ndarray
     J: np.ndarray
     D: np.ndarray
@@ -179,6 +182,8 @@ def parse_jtens(path: str | Path) -> JtensData:
         iz_j=data[:, 4].astype(int),
         r_i=data[:, 5:8],
         r_j=data[:, 8:11],
+        r_i_eq=data[:, 11:14],
+        r_j_eq=data[:, 14:17],
         T=data[:, 17:26].reshape(-1, 3, 3),
         J=data[:, 26],
         D=data[:, 27:30],
@@ -410,6 +415,10 @@ def _check_exchange_outputs(
             ):
                 problems.append(f"pair {row + 1}: equilibrium positions differ from the generated pair list")
                 break
+    columns = _jtens_eq_columns(jtens, cluster)
+    details["jtens_eq_columns"] = columns
+    if columns == "inconsistent":
+        problems.append("jtens.out columns 12-17 match neither cr_eq nor cr of cluster_map.out")
     displaced = [site for site in cluster.values() if site.is_displaced]
     expected = job.get("disp_vec_alat")
     if expected is None or not np.any(np.asarray(expected)):
@@ -425,6 +434,30 @@ def _check_exchange_outputs(
             if not np.allclose(np.subtract(site.cr, site.cr_eq), expected, atol=1e-10):
                 problems.append("displacement in cluster_map.out differs from disp_vec")
     return problems, details
+
+
+def _jtens_eq_columns(jtens: JtensData, cluster: Mapping[int, ClusterSite]) -> str:
+    """``"cr_eq"`` (rslmtoasa >= de174af), ``"cr"`` (columns 12-17 repeat the actual
+    positions: bd217c7 and older; harmless, ``cluster_map.out`` is used) or
+    ``"inconsistent"``."""
+
+    def matches(attribute: str) -> bool:
+        for row in range(jtens.n_pairs):
+            site_i, site_j = cluster.get(int(jtens.i[row])), cluster.get(int(jtens.j[row]))
+            if site_i is None or site_j is None:
+                return False
+            if not (
+                np.allclose(jtens.r_i_eq[row], getattr(site_i, attribute), atol=POSITION_TOLERANCE)
+                and np.allclose(jtens.r_j_eq[row], getattr(site_j, attribute), atol=POSITION_TOLERANCE)
+            ):
+                return False
+        return True
+
+    if matches("cr_eq"):
+        return "cr_eq"
+    if matches("cr"):
+        return "cr"
+    return "inconsistent"
 
 
 def parse_scf_history(job_dir: str | Path) -> dict[str, Any] | None:

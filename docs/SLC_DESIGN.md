@@ -396,18 +396,32 @@ schema `rsutil-slc-tensor-v1`), `write_uppasd_mml` (UppASD-style spin-lattice co
 
 ## 6. Open questions and edge cases (to confirm before production)
 
-* **Q1 – jtens equilibrium columns.** `write_jtens_row` writes `cr` into columns 12-17 (should be
-  `cr_eq`). RS-utils works around it (pair number + `cluster_map.out`); fix upstream.
+* **Q1 – jtens equilibrium columns. Resolved upstream (de174af).** Up to bd217c7 `write_jtens_row`
+  wrote `cr` into columns 12-17; de174af writes `cr_eq` (upstream test `SlcImpurity_smooth` now checks
+  both column sets). RS-utils keeps `cluster_map.out` as the authority and cross-checks columns 12-17:
+  `cr_eq` (new) or `cr` (old binaries) is accepted and recorded as `details["jtens_eq_columns"]`;
+  anything else makes the run `invalid`.
 * **Q2 – absolute DM sign and factor of A.** Upstream caveat 7.2: not checked against an independent
   code; the kernel expansion suggests `A` may be half the symmetric part. RS-utils stores `T` as
   written and converts to the paper's `𝒟` (`𝒟^z = ½(Γ^{xy}−Γ^{yx}) = −∂D_z/∂u`). Needs one cross-check
-  (e.g. against SPR-KKR or a supercell DM calculation).
+  (e.g. against SPR-KKR or a supercell DM calculation). *Upstream answer:* `A` is symmetric by
+  construction, so `½(T^{xy}−T^{yx}) = −D^z` exactly; the sign difference to the paper is this
+  convention, as implemented here. The absolute DM sign and the size of `A` remain unchecked against
+  an independent code.
 * **Q3 – double counting.** RS-LMTO: `H = −Σ_{i≠j}` over ordered pairs; the paper's Eq. (1) carries a
   ½. bcc Fe magnitudes agree without a factor 2 (1.256 mRy vs 1.31 mRy), so the paper's ½ is treated as
-  notational. Confirm, because `B'` and `γ_m` scale with it.
+  notational. Confirm, because `B'` and `γ_m` scale with it. *Upstream answer:* the double sum
+  follows from the 1/(4π) prefactor of the exchange formula; Γ^{xx,x} = 2.02 mRy/Å (hoh) against the
+  paper's ~1.9 needs no factor 2 either. Decision: the paper's ½ is notational; `B'`, `B` and `γ_m`
+  use Γ as written in `jtens.out` (no extra factor).
 * **Q4 – AFM/ferrimagnet moments with nsp=4.** Is a down sublattice represented by `mom = −ŝ` or by
   `mom = ŝ` and a negative spin polarization in the potential? v1 keeps `mom = ŝ` and the host
   potential's polarization; `magnetic_signs` are read from the config (host moments as fallback).
+  *Upstream answer (untested there):* a down sublattice is `mom = −ŝ` in that type's `&par`;
+  `jtens.out` treats antiparallel moments as the same axis. KNOWN_ISSUES lists a moment collapse for
+  nsp=1 with `mom = −z` and a suspected sign flip for `mom(3) < 0` in the GBT code. So v1's `mom = +ŝ`
+  is right for ferromagnets only; before an antiferromagnet with nsp=4 is used, run a smoke test
+  (both conventions, compare moments and `J` with the collinear host) and then write `mom = σ ŝ`.
 * **Q5 – on-site pairs.** `B_μκ` (paper Eq. B10) needs `Γ_iik` (on-site tensor). Does `pair_ri = pair_rj`
   give the on-site LKAG tensor in `jtens.out`? Until confirmed, `include_onsite=False` and `B_μκ` is
   computed only when on-site data exist.
@@ -426,8 +440,10 @@ schema `rsutil-slc-tensor-v1`), `write_uppasd_mml` (UppASD-style spin-lattice co
   user's host. If the user's host is already `nsp=4` at an axis, `reuse_host_axis` skips that job.
 * **Q11 – reference runs use `ndisp=1` with `disp_vec=0`.** So that the automatic local region, `nmax`
   and `local_strux='site'` are identical in the reference and the displaced runs, the reference deck
-  differs from a displaced deck only in `disp_vec`, `slc_mode`, `pre_processing` and `nstep`. Confirm that
-  `ndisp>0` with `slc_mode='none'` is supported upstream (the parser checks `nmax` equality either way).
+  differs from a displaced deck only in `disp_vec`, `slc_mode`, `pre_processing` and `nstep`.
+  *Confirmed upstream:* it is what `SlcImpurity_consistency` runs; same local region (nmax 609) as the
+  displaced runs and `J` equal to the undisplaced reference to 2.5e-14 mRy. Omitting `slc_mode` costs
+  nothing (the sECA Madelung shift is zero at u = 0; for ECA the flag only affects messages).
 * **Q12 – `T` of non-magnetic sites.** Pairs that involve `σ = 0` sites are generated (they are needed for
   the ASR) but their `T` is whatever LKAG returns; confirm the expected magnitude before relying on them.
 * **Edge cases handled:** displaced neighbour crossing `sqrt(r2)` (fatal upstream: choose `r2` away from a
