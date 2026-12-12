@@ -484,8 +484,8 @@ RS-utils stage: `amplitudes (0.01,)`, `pair_cutoff 1.0`, `site_cutoff 0.87`, `ec
 | sECA Γ^{xx,x} b1, hoh F | +0.511355 | +0.511355 | +0.511378 (unfolded +0.511378) |
 | sECA Γ^{xx,x} b2, hoh F | −0.511354 | −0.511354 | −0.511378 |
 | sECA Γ^{xx,x} b1 / b2, hoh T | +2.017201 / −2.020675 | — | +2.017265 / −2.020715 (unfolded 2.019075) |
-| ECA Γ^{xx,x} b1, hoh F | +0.689984 | +0.690039 (final Diff 5.8e-7) | displaced runs diverge (5e-3): refused; host-start rerun pending |
-| ECA hoh T | +2.260730 | u=0 run diverges (NaN) | reference diverges (NaN): refused |
+| ECA Γ^{xx,x} b1, hoh F | +0.689984 | +0.690039 (final Diff 5.8e-7) | displaced runs diverge (5e-3): refused; same decks from host potentials: +0.690060 / b2 −0.690061 |
+| ECA hoh T | +2.260730 | u=0 run diverges (NaN) | reference diverges (NaN): refused; linear β 0.05: stable |
 
 * sECA: the ~5e-5 relative offset comes from the reference run (newclubulk route with frozen
   parameters, which differ from the upstream deck's by ~1e-10); the binary reproduces upstream exactly.
@@ -500,4 +500,10 @@ RS-utils stage: `amplitudes (0.01,)`, `pair_cutoff 1.0`, `site_cutoff 0.87`, `ec
   then grow to 5e-3 — accepting them gave Γ = 2.216 while `validate()` still passed, which motivated
   the residual gate above. hoh T: the u=0 run grows from 7.5e-6 by ×1.1–1.4 per step to 0.1 and ends
   with NaN fields, identically for the upstream deck. Linear mixing (β 0.05) is stable for hoh F but
-  slow (×0.97 per step, 1.9e-5 after 60 steps). (hoh T with linear mixing: pending.)
+  slow (×0.97 per step, 1.9e-5 after 60 steps); for hoh T it is stable as well (7.5e-6 → 7.1e-7 in 40
+  steps, no NaN). The workflow's displaced decks started from the *host* potentials instead of the
+  reference output reproduce the upstream trajectory to 4 digits (final 5.8e-7) and Γ = +0.690060.
+  Conclusion: the ECA fixed point exists and is the same; Broyden (β 0.1) is unstable near it and its
+  outcome depends on 1e-8 differences in the starting point. ECA production needs a stable mixer
+  (`rslmto.mixtype = 'linear'`, small `mix_beta`, many more steps via `nstep_eca`) or a fix of the
+  Broyden history in rslmtoasa; the residual gate keeps diverged runs out of the tensor either way.
