@@ -4,7 +4,7 @@ A *zone series* is a directory holding one ECA stage per zone size
 (``scf_shells = n0, n0 + 1, ...``) with otherwise identical settings.
 :func:`advance_zone_series` drives the newest stage (materializing jobs whose
 parents converged) and, once its tensor is complete, compares Γ with the
-previous zone:
+previous zone::
 
     δ = max |Γ(n) − Γ(n−1)| / max |Γ(n)|      (over the common keys)
 

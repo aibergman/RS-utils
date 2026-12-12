@@ -22,6 +22,10 @@ usable only with qualifications, and which are not supported.
 | Supercell setup | READY | Seeded supercell generation is deterministic and non-destructive. |
 | Surface setup | RESTRICTED | Unequal-count semantics validate; surface potential generation is not claimed. |
 | Impurity/defect setup | RESTRICTED | Impurity label/count semantics validate; no broad defect workflow is claimed. |
+| Impurity stage and zone growth (`rsutil impurity`) | EXPERIMENTAL | Bulk and surface hosts; tested against simulated RS-LMTO outputs only. Layered hosts (`calctype='L'`) are refused: RS-LMTO-ASA has no cluster pre-processing for them. |
+| Spin-lattice couplings, sECA (`rsutil slc`) | RESTRICTED | Reproduces the upstream bcc Fe validation (nsp=2, one spin axis) to 5e-5 relative; collinear textures only; bulk hosts only. |
+| Spin-lattice couplings, ECA and zone series | EXPERIMENTAL | The ECA SCF needs stable mixing (bcc Fe: linear, β ≲ 0.08); non-converged runs are used only on request and only with a small, non-growing residual. |
+| Spin-lattice couplings with several spin axes (nsp=4), AFM | EXPERIMENTAL | Symmetry and unfolding are tested on simulated outputs; no real nsp=4 multi-axis or antiferromagnetic run has been validated (see `docs/SLC_DESIGN.md` Q4). |
 | Stochastic transformations/SQS | READY | Seeded transformations reproduce; active unseeded stochastic generation is rejected. |
 | Scalar exchange J | READY | Canonical pair generation, manifests and result parsing preserve the source units (mRy). |
 | DMI vector D | READY | Results parse with source mRy provenance. |

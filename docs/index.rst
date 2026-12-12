@@ -73,6 +73,7 @@ Overview of common commands
 
    setup_safety
    cif_conversion
+   SLC_DESIGN
 
 .. toctree::
    :maxdepth: 1

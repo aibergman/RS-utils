@@ -7,7 +7,8 @@ Files (rslmtoasa ``docs/slc_finite_displacement.md`` §5):
     indices i/j, types, actual positions, (nominally) equilibrium positions,
     ``T`` row-major, ``J``, ``D``, ``A`` row-major.  Components that LKAG does
     not define for the spin axis are ``NaN``.  Up to rslmtoasa ``bd217c7``
-    columns 12-17 repeated the actual positions; ``de174af`` writes ``cr_eq``.
+    columns 12-17 repeated the actual positions; ``de174af`` (``main`` from
+    ``d932369``) writes ``cr_eq``.
     Equilibrium positions are always taken from ``cluster_map.out`` (via the
     cluster indices) and columns 12-17 are cross-checked against it: they must
     equal ``cr_eq`` (or, for the old binaries, ``cr``).
