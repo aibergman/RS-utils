@@ -65,8 +65,9 @@ python -c "import rsutil; print(rsutil.__version__)"
 ```
 
 Binary wheels (which include the compiled Fortran setup kernel) are provided
-for Linux and macOS. On other platforms `pip` builds from source, which needs
-CMake and a Fortran compiler such as `gfortran`. For a pre-release version
+for Linux (x86_64, aarch64) and macOS on Apple silicon (arm64). On other
+platforms, including Intel Macs, `pip` builds from source, which needs CMake
+and a Fortran compiler such as `gfortran`. For a pre-release version
 (for example `1.1.0rc1`) add `--pre`. Without the Fortran kernel the
 pure-Python parts (CIF conversion, bands/DOS, campaigns) still work; only the
 Fortran-backed setup (`rsutil setup bulk`, `-S`) needs it. For cluster

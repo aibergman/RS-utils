@@ -12,6 +12,7 @@
 
 ### Changed
 
+- No more macOS x86_64 (Intel) wheels: Homebrew no longer provides gcc for Intel macOS and GitHub retires the Intel runners in 2027. Intel Macs build from the sdist (CMake and gfortran).
 - `rsutil setup impurity`: new `--scf-shells` and `--mixtype`; the deck now inherits the host's `&mix` scheme unless `--mixtype` is given and always pins `fix_fermi = .true.`; added host-site labels are `<El>-G###` (impurities `<El>-I###`); converged host potentials are staged as `<label>.nml`.
 - SLC configuration schema `rsutil-slc-config-v2`: solver settings (`soc`, `rslmto.*`) are inherited from the host instead of configured; `pair_cutoff`/`site_cutoff`/`eca_radius` (alat) became `bond_cutoff`/`displacement_cutoff`/`scf_radius` (Å) plus `scf_shells`; `noncollinear` became `texture`; embedded-run settings moved to `embedded`. Spin axes other than z use derived nsp=4 hosts automatically; an nsp=4 host is reused for its own axis.
 - Runs whose SCF ended `converged=F` are accepted (with `--accept-not-converged`) only when the last mixing residual is ≤ 1e-6 and ≤ 10× its minimum along the run.
