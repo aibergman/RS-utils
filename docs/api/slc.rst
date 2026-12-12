@@ -21,6 +21,12 @@ or chained automatically):
     rsutil slc advance STAGE                         # materialize jobs whose parents converged
     rsutil slc collect STAGE --output slc.h5 --report report.txt --uppasd uppasd/
 
+For ECA, ``rsutil slc zone prepare|advance|render-slurm|status|collect`` runs
+one stage per zone size (``scf_shells = n, n+1, ...``), each warm-started from
+the previous one, until Γ changes by less than ``--gamma-tolerance`` (relative
+to the largest component) between successive zones (see
+``docs/SLC_DESIGN.md`` §9).
+
 A minimal configuration (``SLCConfig`` fields; lengths in Å). Solver settings
 (``nsp`` and with it SOC, ``lld``, ``recur``, ``hoh``, ...) come from the host
 deck, so the embedded runs always match their host:
@@ -53,4 +59,7 @@ Public API
    :members:
 
 .. automodule:: rsutil.slc.export
+   :members:
+
+.. automodule:: rsutil.slc.zone_series
    :members:

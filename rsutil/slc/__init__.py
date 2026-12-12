@@ -16,11 +16,16 @@ from .symmetry import (
     build_symmetry_plan,
 )
 from .tensor import SLCIncompleteError, SLCTensor
+from .zone_series import advance_zone_series, collect_zone_series, prepare_zone_series, zone_series_status
 
 __all__ = [
     "SLCIncompleteError",
     "SLCTensor",
     "advance_slc_stage",
+    "advance_zone_series",
+    "collect_zone_series",
+    "prepare_zone_series",
+    "zone_series_status",
     "collect_measurements",
     "plan_stage",
     "prepare_slc_stage",

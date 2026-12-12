@@ -188,6 +188,7 @@ def run_fake_job(
     drop_last_pair: bool = False,
     scf_diffs: Sequence[float] | None = None,
     eq_columns: str = "cr_eq",
+    scale: float = 1.0,
 ) -> Path:
     job_dir = stage_path(root, job["path"])
     if scf_diffs is None:
@@ -236,7 +237,8 @@ def run_fake_job(
             T = model.tensor(ri, rj, environment(crystal, ri_eq, rj_eq, k_eq, u))
             if not job["use_soc"]:
                 T = model.heisenberg(float(np.linalg.norm(rj - ri))) * np.eye(3)
-            J = 0.5 * (T[0, 0] + T[1, 1]) if axis is None else model.heisenberg(float(np.linalg.norm(rj - ri)))
+            T = scale * T  # tests: a zone-size dependent coupling strength
+            J = 0.5 * (T[0, 0] + T[1, 1]) if axis is None else scale * model.heisenberg(float(np.linalg.norm(rj - ri)))
             antisym = 0.5 * (T - T.T)
             D = -0.5 * np.einsum("abc,ab->c", LEVI_CIVITA, antisym)
             A = 0.5 * (T + T.T) - J * np.eye(3)

@@ -544,11 +544,23 @@ def plan_stage(host_dir: str | Path, config: SLCConfig) -> tuple[HostCalculation
 
 
 def prepare_slc_stage(
-    host_dir: str | Path, config: SLCConfig, destination: str | Path
+    host_dir: str | Path, config: SLCConfig, destination: str | Path, *, seed_stage: str | Path | None = None
 ) -> SLCPreparation:
-    """Write the stage manifest and materialize every job that is ready."""
+    """Write the stage manifest and materialize every job that is ready.
+
+    ``seed_stage`` (optional) is a finished stage of the same host whose converged
+    potentials start the SCF runs of this one (warm start): host-axis runs from
+    the seed's host-axis outputs, reference runs site by site (matched by
+    position) from the seed's reference outputs.  It changes only the starting
+    point, so it is recorded but is not part of the stage identity.
+    """
 
     host, _plan, manifest = plan_stage(host_dir, config)
+    if seed_stage is not None:
+        seed, seed_root = load_stage(seed_stage)
+        if dict(seed["host"]["files"]) != dict(host.files):
+            raise SLCStageError("the seed stage was prepared from a different host")
+        manifest["seed"] = {"stage_root": str(seed_root), "stage_id": seed["stage_id"]}
     pair_documents = manifest.pop("_pair_documents")
     symmetry = manifest.pop("_symmetry")
     root = Path(destination).expanduser().resolve() / manifest["stage_id"]
@@ -628,6 +640,41 @@ def _host_from_manifest(manifest: Mapping[str, Any]) -> HostCalculation:
     return host
 
 
+def _seed_sources(manifest: Mapping[str, Any], job: Mapping[str, Any]) -> dict[str, Path]:
+    """Converged potentials of the seed stage for ``job`` (label → ``_out`` file)."""
+
+    seed_info = manifest.get("seed")
+    if not seed_info or job["phase"] not in ("host_axis", "reference"):
+        return {}
+    seed, seed_root = load_stage(seed_info["stage_root"])
+    if seed["stage_id"] != seed_info["stage_id"]:
+        raise SLCStageError(f"the seed stage at {seed_root} changed")
+    match = next(
+        (
+            item for item in seed["jobs"]
+            if item["phase"] == job["phase"] and item["state"] == "materialized"
+            and item.get("sqa_id") == job.get("sqa_id") and item.get("family_id") == job.get("family_id")
+        ),
+        None,
+    )
+    if match is None:
+        return {}
+    seed_dir = stage_path(seed_root, match["path"])
+    if job["phase"] == "host_axis":
+        return {label: seed_dir / f"{label}_out.nml" for label in match["labels"] if (seed_dir / f"{label}_out.nml").is_file()}
+    seed_family = next(item for item in seed["families"] if item["family_id"] == job["family_id"])
+    family = next(item for item in manifest["families"] if item["family_id"] == job["family_id"])
+    by_position = {
+        tuple(round(value, 9) for value in item["position_alat"]): item["label"] for item in seed_family["inclu"]
+    }
+    sources: dict[str, Path] = {}
+    for item in family["inclu"]:
+        seed_label = by_position.get(tuple(round(value, 9) for value in item["position_alat"]))
+        if seed_label is not None and (seed_dir / f"{seed_label}_out.nml").is_file():
+            sources[item["label"]] = seed_dir / f"{seed_label}_out.nml"
+    return sources
+
+
 def _materialize(
     root: Path,
     manifest: Mapping[str, Any],
@@ -645,9 +692,13 @@ def _materialize(
     phase = job["phase"]
     staged_from: dict[str, str] = {}
     try:
+        seeded = _seed_sources(manifest, job)
+        if seeded:
+            job["seeded_from"] = {name: hash_file(path) for name, path in sorted(seeded.items())}
         if phase == "host_axis":
             for label in host.labels:
-                files[f"{label}.nml"] = patch_type_file(host.type_files[label].read_text(encoding="utf-8"), symbol=label, mom=axis)
+                source = seeded.get(label, host.type_files[label])
+                files[f"{label}.nml"] = patch_type_file(source.read_text(encoding="utf-8"), symbol=label, mom=axis)
             overrides = {
                 "control": {"calctype": "B", "nsp": 4, "keep_input": True, "strict_out_names": True},
                 "calculation": {"pre_processing": "bravais", "post_processing": None},
@@ -669,7 +720,7 @@ def _materialize(
                 else:
                     host_sources = {label: parent_dir / f"{label}_out.nml" for label in host.labels}
                     fermi = read_fermi(parent_dir)
-                sources = {site.label: host_sources[site.host_label] for site in sites}
+                sources = {site.label: seeded.get(site.label, host_sources[site.host_label]) for site in sites}
                 family["fermi_ry"] = fermi
                 nstep = int(embedded["self_steps"])
             else:

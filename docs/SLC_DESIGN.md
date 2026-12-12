@@ -553,7 +553,27 @@ from the host) until the outermost shell's moments and charges match the host wi
 `--moment-tolerance`/`--charge-tolerance` (defaults 0.01 μB, 0.005 e) or `--max-shells` is reached;
 frozen host types without reference values (bulk types of a surface host) are skipped in the test.
 
-SLC ECA zones use the same selection but no automatic expansion: a displacement of 0.01 alat perturbs
-moments by ~10⁻⁴ μB, so a moment criterion says nothing about whether Γ is converged.  The quantity to
-converge is Γ itself; run stages with `scf_shells = 1, 2, …` (different stage identities) and compare
-them with `rsutil.slc.analysis.compare_tensors`.
+SLC ECA zones use the same selection, but their automatic growth is driven by Γ, not by moments: a
+displacement of 0.01 alat perturbs moments by ~10⁻⁴ μB, so a moment criterion says nothing about whether
+Γ is converged.  A **zone series** (`rsutil slc zone …`, `rsutil.slc.zone_series`) holds one ECA stage per
+zone size `scf_shells = n0, n0+1, …` with otherwise identical settings.  `advance` drives the newest stage;
+when its tensor is complete it computes
+
+    δ = max |Γ(n) − Γ(n−1)| / max |Γ(n)|   (common keys)
+
+and either finishes (`δ ≤ gamma_tolerance`, default 0.02) or prepares stage `n+1`, up to `max_shells`
+(default 3).  Stage `n+1` is warm-started from stage `n` (`prepare_slc_stage(seed_stage=…)`): its host-axis
+runs from the seed's host-axis outputs, its reference run site by site (matched by position) from the
+seed's converged reference potentials; new-shell sites start from the host.  The seed changes only the
+starting point, so it is recorded in the manifest (`seed`, per job `seeded_from`) but is not part of the
+stage identity.  The history records δ, the worst key, the leading component before/after and each
+stage's validation result; `collect` exports the final stage's tensor with that history in its
+diagnostics.
+
+```text
+rsutil slc zone prepare HOST --config eca.json --destination zone --gamma-tolerance 0.02 --max-shells 3
+rsutil slc zone render-slurm SERIES --executable rslmto.x    # first phase with pending jobs of the active stage
+rsutil slc zone advance SERIES                                # after each array; prepares the next zone when due
+rsutil slc zone status SERIES
+rsutil slc zone collect SERIES --output gamma.h5 --summary zone.json
+```
