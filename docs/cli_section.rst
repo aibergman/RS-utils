@@ -61,6 +61,10 @@ Common Tasks
      - ``rsutil setup surface --bulk bulk_run --output surface_run``
    * - Prepare an impurity in a converged bulk or surface host
      - ``rsutil setup impurity --host host_run --xyz impurity.xyz --output impurity_run``
+   * - Run an impurity stage with automatic zone growth
+     - ``rsutil impurity prepare host_run --xyz impurity.xyz --destination imp-runs --expand``
+   * - Plan a spin-lattice coupling stage
+     - ``rsutil slc plan host_run --config slc.json``
    * - Compute DOS + moments
      - ``rsutil dos --lattice lattice.nml --hamiltonian rs2txt.dat --mesh 6 6 6 --electrons 16 --moments``
    * - Plot DOS files of a finished calculation
@@ -182,14 +186,19 @@ use the host calculation's Cartesian frame and origin.
     rsutil setup impurity --host tmp/fccCu --xyz impurity.xyz \
         --output tmp/Cu_imp --scf-radius 4.0
 
-Without ``--scf-radius``, only the XYZ impurity sites are self-consistent.
-With a positive radius, host sites within that distance of any listed impurity
-are added to the ``inclu`` list and each receives its own host-like atom type.
-Empty spheres are excluded from the grown host region. The command sets
-``calctype='I'``, chooses ``newclubulk`` or ``newclusurf`` from the host, fixes
-the host Fermi level, stages converged host potentials, and generates seed atom
-files for the added types. The output includes ``impurity_sites.xyz`` with the
-resolved site positions and ``impurity_setup.json`` with a setup manifest.
+Without ``--scf-radius`` or ``--scf-shells``, only the XYZ impurity sites are
+self-consistent. With a positive radius (or a number of neighbour shells), the
+host sites within that distance (or in those shells) of any listed impurity are
+added to the ``inclu`` list and each receives its own host-like atom type.
+Empty spheres are excluded from the grown host region. The deck inherits every
+solver setting of the host (``nsp``, ``lld``, ``recur``, ``hoh``, ...) and changes
+only the embedding keys: it sets ``calctype='I'``, chooses ``newclubulk`` or
+``newclusurf`` from the host, fixes the host Fermi level (``fix_fermi``),
+stages converged host potentials, and generates seed atom files for impurity
+elements the host does not contain. Layered hosts (``calctype='L'``) are
+refused: rslmtoasa has no cluster pre-processing for them yet. The output
+includes ``impurity_sites.xyz`` with the resolved site positions and
+``impurity_setup.json`` with a setup manifest.
 
 The host ``clust`` file defines the available sites and limits the largest
 usable growth radius. Every selected site becomes a distinct self-consistent
@@ -203,8 +212,135 @@ Options:
 * ``--output DIR`` (required): new impurity calculation directory.
 * ``--scf-radius R``: also make host sites within ``R`` Å of an impurity
   self-consistent (default 0: none).
+* ``--scf-shells N``: alternatively, the first ``N`` neighbour shells.
 * ``--self-steps N``: impurity SCF steps (default 100).
 * ``--mixing-beta B``: impurity mixing parameter (default 0.1).
+* ``--mixtype linear|broyden``: impurity mixing scheme (default: the host's).
+
+Impurity stages
+---------------
+
+``rsutil impurity`` runs the same setup as an HT stage (manifest with
+provenance, Slurm arrays, file-based status with SCF convergence checks):
+
+.. code-block:: bash
+
+    rsutil impurity prepare HOST --xyz impurity.xyz --destination imp-runs --expand
+    rsutil impurity render-slurm STAGE --executable rslmto.x --partition main
+    rsutil impurity status STAGE
+    rsutil impurity advance STAGE       # check the newest run; plan the next shell if needed
+    rsutil impurity collect STAGE --output impurity.json
+
+With ``--expand`` the self-consistent zone grows by one neighbour shell (the
+new run restarts from the previous potentials) while the moments or charge
+transfers of its outermost shell still differ from the host by more than
+``--moment-tolerance`` (default 0.01 μB) or ``--charge-tolerance`` (default
+0.005 e), up to ``--max-shells`` (default 4). A run whose SCF ended
+``converged=F`` is used only with ``--accept-not-converged`` and only when its
+last residual is at most 1e-6 and not growing. ``collect`` reports the
+moments and charges of every self-consistent site and their deviation from
+the host.
+
+Options of ``rsutil impurity``:
+
+* ``prepare HOST``: ``--xyz FILE`` (required), ``--destination DIR`` (parent of
+  ``<stage_id>/``, default ``impurity-stage``), ``--scf-radius R`` or
+  ``--scf-shells N`` (first zone), ``--self-steps N``, ``--mixing-beta B``,
+  ``--mixtype linear|broyden`` (default: the host's), ``--expand``,
+  ``--max-shells N``, ``--moment-tolerance M`` (μB), ``--charge-tolerance Q``
+  (e), ``--json``.
+* ``advance STAGE``: ``--accept-not-converged``.
+* ``render-slurm STAGE`` (alias ``render``): ``--all`` also renders runs that
+  already finished (default: pending runs only), plus the Slurm options below.
+* ``status STAGE``: ``--json``, ``--verbose`` (also list converged runs).
+* ``collect STAGE``: ``--output FILE`` (JSON), ``--accept-not-converged``,
+  ``--json``.
+
+Slurm options shared by every ``render-slurm`` command (``impurity``, ``slc``,
+``slc zone``):
+
+* ``--executable PATH`` (required): RS-LMTO-ASA executable; ``--launcher CMD``
+  prefixes it (e.g. ``srun``).
+* ``--job-name``, ``--partition``, ``--account``, ``--time``: ``#SBATCH``
+  directives; ``--resource KEY=VALUE`` (repeatable) adds any other directive
+  (e.g. ``--resource ntasks=4``).
+* ``--env-preamble TEXT``: shell lines inserted before the run (module loads).
+
+Spin-lattice couplings (``slc``)
+--------------------------------
+
+``rsutil slc`` computes the spin-lattice coupling tensor
+``Γ_ijk^{αβμ} = ∂T_ij^{αβ}/∂u_k^μ`` (mRy/Å) by finite displacements in
+RS-LMTO-ASA impurity runs (sECA or ECA), with crystal and magnetic symmetry
+reduction. It needs RS-LMTO-ASA ``main`` from ``d932369``. The host must be a
+converged bulk run; every embedded run inherits its solver settings (``nsp`` and
+with it SOC, ``lld``, ``recur``, ``hoh``, ...). The configuration is a JSON file
+with ``SLCConfig`` fields (lengths in Å); see :doc:`api/slc` and
+``docs/SLC_DESIGN.md``.
+
+.. code-block:: bash
+
+    rsutil slc plan HOST --config slc.json            # symmetry plan and job counts; writes nothing
+    rsutil slc prepare HOST --config slc.json --destination slc-runs
+    rsutil slc render-slurm STAGE --phase reference --executable rslmto.x
+    rsutil slc status STAGE
+    rsutil slc advance STAGE                          # materialize jobs whose parents converged
+    rsutil slc collect STAGE --output slc.h5 --report report.txt --uppasd uppasd/
+
+Phases are ``host_axis`` (derived nsp=4 bulk runs, only with SOC when the host
+cannot serve a spin axis), ``reference`` and ``displaced``; run them in this
+order, calling ``advance`` after each.
+
+Options:
+
+* ``plan HOST``: ``--config FILE`` (required).
+* ``prepare HOST``: ``--config FILE`` (required), ``--destination DIR`` (parent
+  of ``<stage_id>/``, default ``slc-stage``), ``--json``.
+* ``advance STAGE``: ``--accept-not-converged`` also uses parents whose SCF
+  ended ``converged=F`` with a final residual ≤ 1e-6 that is not growing
+  (recorded in the manifest).
+* ``render-slurm STAGE`` (alias ``render``): ``--phase
+  host_axis|reference|displaced`` (required), ``--all`` also renders converged
+  jobs (default: pending jobs only, so the same command resubmits failures),
+  plus the Slurm options above.
+* ``status STAGE``: ``--phase PHASE``, ``--json``, ``--verbose``.
+* ``collect STAGE``: builds, validates and exports the tensor.
+  ``--output FILE`` (HDF5), ``--report FILE`` (text validation report),
+  ``--uppasd DIR`` (UppASD-style ``mmlfile`` and ``mmlfile_diag``),
+  ``--enforce-asr uniform|self_site`` (impose the acoustic sum rule),
+  ``--allow-partial`` (build from the converged jobs only),
+  ``--accept-not-converged``. Exits 2 when the validation fails.
+
+ECA zone convergence (``slc zone``)
+-----------------------------------
+
+``rsutil slc zone`` runs one ECA stage per zone size (``scf_shells = n, n+1,
+...``; the configuration's ``scf_shells`` is the first), each warm-started from
+the previous zone's converged potentials, until
+``max|Γ(n) − Γ(n−1)| / max|Γ(n)|`` is at most ``--gamma-tolerance``.
+
+.. code-block:: bash
+
+    rsutil slc zone prepare HOST --config eca.json --destination zone --gamma-tolerance 0.02 --max-shells 3
+    rsutil slc zone render-slurm SERIES --executable rslmto.x   # first phase with pending jobs
+    rsutil slc zone advance SERIES                               # after each array
+    rsutil slc zone status SERIES
+    rsutil slc zone collect SERIES --output gamma.h5 --summary zone.json
+
+Options:
+
+* ``prepare HOST``: ``--config FILE`` (required; ``mode`` must be ``ECA``),
+  ``--destination DIR`` (default ``slc-zone``), ``--gamma-tolerance T``
+  (default 0.02), ``--max-shells N`` (default 3), ``--cold-start`` (do not
+  start a zone from the previous zone's potentials).
+* ``advance SERIES``: ``--accept-not-converged``.
+* ``render-slurm SERIES`` (alias ``render``): ``--phase PHASE`` (default: the
+  first phase of the active stage with pending jobs), plus the Slurm options
+  above.
+* ``status SERIES``: ``--json``.
+* ``collect SERIES``: ``--output FILE`` (HDF5 of the final zone),
+  ``--summary FILE`` (JSON convergence table), ``--report FILE``,
+  ``--accept-not-converged``.
 
 Band and DOS
 ------------

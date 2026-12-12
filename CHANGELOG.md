@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### New workflows
+
+- Finite-displacement spin-lattice coupling stage (`rsutil slc plan|prepare|advance|render-slurm|status|collect`, `rsutil.slc`), following Miranda et al., Phys. Rev. Materials 9, 024409 (2025). It needs the RS-LMTO-ASA impurity-mode displacement support (`slc_mode = 'seca' | 'eca'`, `ndisp`/`disp_*`, `npair_pos`, `jtens.out`, `cluster_map.out`). Two-layer symmetry reduction (sign-preserving crystal group for the global spin axes, magnetic space group for sites and displacements), central differences with an optional linearity audit, unfolding to the full 3×3×3 tensor, acoustic-sum-rule diagnostics, Moriya and `𝒟_q` checks, magnetoelastic constants `B'`, magnetic Grüneisen parameter, HDF5 and UppASD-style export. Design contract: `docs/SLC_DESIGN.md`.
+- Embedded-cluster layer `rsutil.embedding` shared by impurity and SLC runs: host reading (bulk `B`, surface `S`; layered `L` hosts are read but refused for embedding until rslmtoasa has a cluster route for `buildinterface`), decks that inherit every solver setting from the host and change only the embedding keys, self-consistent zones by `scf_radius` (Å) or `scf_shells`, SCF residual parsing with an acceptance gate, file-based job states and Slurm arrays.
+- Impurity stages (`rsutil impurity prepare|advance|render-slurm|status|collect`, `rsutil.impurity.prepare_impurity_stage`, ...) with provenance, convergence checks and optional automatic growth of the self-consistent zone (`--expand`: one shell at a time until the outer shell's moments and charges match the host).
+- ECA zone convergence (`rsutil slc zone prepare|advance|render-slurm|status|collect`, `rsutil.slc.zone_series`): one ECA stage per `scf_shells`, each warm-started from the previous zone's converged potentials, grown until `max|ΔΓ|/max|Γ|` between successive zones is within `--gamma-tolerance` or `--max-shells` is reached.
+- New optional extra `slc` (`spglib`, `h5py`); `h5py` added to the `test`, `full` and `dev` extras.
+
+### Changed
+
+- No more macOS x86_64 (Intel) wheels: Homebrew no longer provides gcc for Intel macOS and GitHub retires the Intel runners in 2027. Intel Macs build from the sdist (CMake and gfortran).
+- `rsutil setup impurity`: new `--scf-shells` and `--mixtype`; the deck now inherits the host's `&mix` scheme unless `--mixtype` is given and always pins `fix_fermi = .true.`; added host-site labels are `<El>-G###` (impurities `<El>-I###`); converged host potentials are staged as `<label>.nml`.
+- SLC configuration schema `rsutil-slc-config-v2`: solver settings (`soc`, `rslmto.*`) are inherited from the host instead of configured; `pair_cutoff`/`site_cutoff`/`eca_radius` (alat) became `bond_cutoff`/`displacement_cutoff`/`scf_radius` (Å) plus `scf_shells`; `noncollinear` became `texture`; embedded-run settings moved to `embedded`. Spin axes other than z use derived nsp=4 hosts automatically; an nsp=4 host is reused for its own axis.
+- Runs whose SCF ended `converged=F` are accepted (with `--accept-not-converged`) only when the last mixing residual is ≤ 1e-6 and ≤ 10× its minimum along the run.
+
 ## 1.0.0 — 2026-11-17
 
 First public release, distributed on PyPI as `rslmto-utils` under the GNU GPL v3. It follows the 0.11.0rc1 candidate (31 August 2026); the HT qualification evidence was gathered on that candidate. Changes since then:

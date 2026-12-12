@@ -34,6 +34,13 @@ The package is distributed on PyPI as **`rslmto-utils`**; you import it as
 - **Setup (Python + Fortran kernel):** bulk setup with supercells, SQS,
   distortions and 2D slabs; surface and impurity preparation from converged
   hosts; non-destructive output with validation and backups.
+- **Embedded impurities and spin-lattice couplings:** impurity stages in bulk
+  and surface hosts with automatic growth of the self-consistent zone
+  (`rsutil impurity`), and finite-displacement spin-lattice coupling tensors
+  Γ_ijk with full crystal and magnetic symmetry reduction (`rsutil slc`,
+  sECA/ECA, ECA zone convergence on Γ); both inherit every solver setting from
+  the host run. Needs RS-LMTO-ASA `main` from `d932369` for the displacement
+  runs.
 - **Exchange and export:** exchange-job generation with symmetry reduction,
   structured exchange results, export to UppASD and LMTO47 CTRL.
 - **Campaigns:** deterministic multi-calculation run trees, Slurm array
@@ -58,8 +65,9 @@ python -c "import rsutil; print(rsutil.__version__)"
 ```
 
 Binary wheels (which include the compiled Fortran setup kernel) are provided
-for Linux and macOS. On other platforms `pip` builds from source, which needs
-CMake and a Fortran compiler such as `gfortran`. For a pre-release version
+for Linux (x86_64, aarch64) and macOS on Apple silicon (arm64). On other
+platforms, including Intel Macs, `pip` builds from source, which needs CMake
+and a Fortran compiler such as `gfortran`. For a pre-release version
 (for example `1.1.0rc1`) add `--pre`. Without the Fortran kernel the
 pure-Python parts (CIF conversion, bands/DOS, campaigns) still work; only the
 Fortran-backed setup (`rsutil setup bulk`, `-S`) needs it. For cluster
