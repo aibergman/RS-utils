@@ -379,6 +379,43 @@ hashes of its inputs, ``energy_scale = sin²θ/2`` and the ``mope`` fit command.
 ``J`` follows ``E = -Σ_pairs J_ij e_i·e_j`` with each pair counted once, in the
 chosen energy unit.
 
+Constraining fields with mope (``mope fields``)
+-----------------------------------------------
+
+``rsutil mope fields`` runs the spin configurations of a ``mope`` exchange
+plan (``mope native plan``, model ``exchange``, fixed geometry) in
+RS-LMTO-ASA with the transverse constraint controller and converts the
+converged fields, moments and energies into the arguments of
+``mope.codes.rslmto_asa.collect_rslmto_asa_arrays``; see :doc:`api/mope`.
+Reading the plan needs PyYAML.
+
+.. code-block:: bash
+
+    rsutil mope fields prepare plan.npz --deck DECK --output stage
+    rsutil mope fields collect stage --output obs --field-sign 1
+
+Options:
+
+* ``prepare PLAN``: ``--deck DIR`` (required; a noncollinear supercell deck
+  from ``rsutil setup bulk --supercell`` with ``&control nsp`` = 3 or 4, one
+  RS type per site, no ``&constraints`` group, same lattice as the plan),
+  ``--output DIR`` (required; must not exist). One job directory per snapshot
+  id gets the deck with the planned spin as ``mom`` of each type (from
+  ``<label>_out.nml`` where present) and a ``&constraints`` group
+  (``constraints_i_cons = 3``, diagnostics on, one target per type; zero for
+  nonmagnetic sites). The stage manifest is ``rsutil_mope_fields.json``.
+* ``collect STAGE_DIR``: ``--output DIR`` (required; must not exist),
+  ``--field-sign 1|-1`` (required). All jobs must have converged, shown by a
+  ``Converged!`` line in the job's ``out.scf`` or ``out.cold`` (``report.out``
+  alone is not taken as evidence), and each job needs
+  ``constraint_diagnostics.dat``; the field of
+  the last controller iteration is converted from Ry to tesla and multiplied
+  by the sign. The result is ``mope_observations.json``.
+
+The field sign is not yet calibrated. Before fitting, run ``mope``'s
+``check_torque`` on a three-point rotation of one site for each sign. The
+Python snippet that feeds the result to ``mope`` is in :doc:`api/mope`.
+
 Band and DOS
 ------------
 

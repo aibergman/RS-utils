@@ -50,6 +50,7 @@ test = [
     "spglib>=2.0.0",
     "seekpath>=2.0.0",
     "h5py>=3.0",
+    "pyyaml>=5.1",
 ]
 full = [
     "matplotlib>=3.5.0",
@@ -68,6 +69,7 @@ dev = [
     "spglib>=2.0.0",
     "seekpath>=2.0.0",
     "h5py>=3.0",
+    "pyyaml>=5.1",
     "black",
     "flake8",
 ]

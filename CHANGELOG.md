@@ -9,6 +9,7 @@
 - Impurity stages (`rsutil impurity prepare|advance|render-slurm|status|collect`, `rsutil.impurity.prepare_impurity_stage`, ...) with provenance, convergence checks and optional automatic growth of the self-consistent zone (`--expand`: one shell at a time until the outer shell's moments and charges match the host).
 - ECA zone convergence (`rsutil slc zone prepare|advance|render-slurm|status|collect`, `rsutil.slc.zone_series`): one ECA stage per `scf_shells`, each warm-started from the previous zone's converged potentials, grown until `max|ΔΓ|/max|Γ|` between successive zones is within `--gamma-tolerance` or `--max-shells` is reached.
 - Frozen-magnon fits with mope (`rsutil mope spiral prepare|collect`, `rsutil.mope`): builds a `frozen_magnon` deck from a mope q-point file and converts a finished single-sublattice run into mope's energy file, vector YAML and fit command (`--fm-energy-scale = sin²θ/2`).
+- Constraining-field runs for mope exchange fits (`rsutil mope fields prepare|collect`, `rsutil.mope.load_mope_observations`): builds constrained RS-LMTO-ASA jobs from a mope plan and converts the converged fields, moments and energies into the arguments of mope's `collect_rslmto_asa_arrays`. `--field-sign` is required because the sign is not yet calibrated.
 - New optional extra `slc` (`spglib`, `h5py`); `h5py` added to the `test`, `full` and `dev` extras.
 
 ### Changed
