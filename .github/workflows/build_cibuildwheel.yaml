@@ -33,9 +33,10 @@ jobs:
           - name: macos-arm64
             os: macos-latest
             macos_target: "14.0"
-          - name: macos-x86_64
-            os: macos-15-intel
-            macos_target: "13.0"
+          # No macOS x86_64 wheels: Homebrew no longer builds gcc bottles for
+          # Intel macOS (unsupported since September 2026), so the job would
+          # compile gcc on the runner, and GitHub retires the Intel runners in
+          # 2027. Intel Macs install from the sdist (CMake + gfortran).
 
     steps:
       - name: Checkout repository

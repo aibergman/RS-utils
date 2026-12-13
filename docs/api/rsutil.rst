@@ -67,6 +67,28 @@ minimal normal-to-Z rotation is used.
 
 .. autofunction:: rsutil.prepare_impurity
 
+Impurity stages (``rsutil impurity ...``) and the embedded-cluster layer they
+share with :ref:`the slc submodule <slc_submodule>`:
+
+.. autofunction:: rsutil.impurity.prepare_impurity_stage
+
+.. autofunction:: rsutil.impurity.advance_impurity_stage
+
+.. autofunction:: rsutil.impurity.impurity_stage_status
+
+.. autofunction:: rsutil.impurity.render_impurity_slurm
+
+.. autofunction:: rsutil.impurity.collect_impurity_stage
+
+.. automodule:: rsutil.embedding
+
+.. autoclass:: rsutil.embedding.ZonePolicy
+   :members:
+
+.. autofunction:: rsutil.embedding.read_embedding_host
+
+.. autofunction:: rsutil.embedding.embedded_input
+
 Command-line entry points
 -------------------------
 
