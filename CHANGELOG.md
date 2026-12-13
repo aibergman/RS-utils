@@ -8,6 +8,7 @@
 - Embedded-cluster layer `rsutil.embedding` shared by impurity and SLC runs: host reading (bulk `B`, surface `S`; layered `L` hosts are read but refused for embedding until rslmtoasa has a cluster route for `buildinterface`), decks that inherit every solver setting from the host and change only the embedding keys, self-consistent zones by `scf_radius` (Å) or `scf_shells`, SCF residual parsing with an acceptance gate, file-based job states and Slurm arrays.
 - Impurity stages (`rsutil impurity prepare|advance|render-slurm|status|collect`, `rsutil.impurity.prepare_impurity_stage`, ...) with provenance, convergence checks and optional automatic growth of the self-consistent zone (`--expand`: one shell at a time until the outer shell's moments and charges match the host).
 - ECA zone convergence (`rsutil slc zone prepare|advance|render-slurm|status|collect`, `rsutil.slc.zone_series`): one ECA stage per `scf_shells`, each warm-started from the previous zone's converged potentials, grown until `max|ΔΓ|/max|Γ|` between successive zones is within `--gamma-tolerance` or `--max-shells` is reached.
+- Frozen-magnon fits with mope (`rsutil mope spiral prepare|collect`, `rsutil.mope`): builds a `frozen_magnon` deck from a mope q-point file and converts a finished single-sublattice run into mope's energy file, vector YAML and fit command (`--fm-energy-scale = sin²θ/2`).
 - New optional extra `slc` (`spglib`, `h5py`); `h5py` added to the `test`, `full` and `dev` extras.
 
 ### Changed

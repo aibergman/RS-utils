@@ -23,6 +23,7 @@ read and write them.
    cif
    campaign
    slc
+   mope
    results
    ase
    bands

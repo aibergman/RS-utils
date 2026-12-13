@@ -342,6 +342,43 @@ Options:
   ``--summary FILE`` (JSON convergence table), ``--report FILE``,
   ``--accept-not-converged``.
 
+Frozen-magnon fits with mope (``mope spiral``)
+----------------------------------------------
+
+``rsutil mope spiral`` converts between the frozen-magnon (spin-spiral) fit
+inputs of the ``mope`` package and RS-LMTO-ASA's ``frozen_magnon``
+post-processing; see :doc:`api/mope`. ``prepare`` turns a noncollinear deck
+(``&control nsp`` = 3 or 4) into a ``frozen_magnon`` run on the q points of
+``mope --fm --fm-mode setup``; ``collect`` turns the finished run into the
+energy file, vector file and fit command for ``mope --fm --fm-mode fit``.
+
+.. code-block:: bash
+
+    rsutil mope spiral prepare DECK --qpoints qpoints.txt --output run --theta-ss 30 --mode scf
+    rsutil mope spiral collect run --output fit --energy-unit mRy --shells 3
+
+Options:
+
+* ``prepare SOURCE_DIR``: ``--qpoints FILE`` (required; ``qx qy qz`` rows in
+  reduced reciprocal coordinates, the first row exactly ``0 0 0``),
+  ``--output DIR`` (required; must not exist), ``--theta-ss DEG`` (required;
+  cone angle, 0 < DEG < 180), ``--mode scf|mft`` (default ``scf``). Every
+  top-level ``*.nml`` file is copied; ``input.nml`` gets
+  ``post_processing = 'frozen_magnon'``, ``theta_ss`` and a ``&frozen_magnon``
+  group with ``q_coordinates = 'direct'``, and the q points are written to
+  ``qpoints_rs.dat``.
+* ``collect RUN_DIR``: ``--output DIR`` (required; must not exist),
+  ``--energy-unit mRy|Ry|meV|eV`` (default ``mRy``), ``--shells N`` (default
+  3; number of ``J`` shells in the vector file).
+
+``collect`` needs explicit lattice vectors (``a(:,1)``, ``a(:,2)``, ``a(:,3)``
+in ``&lattice``) and a single magnetic sublattice (``nrec`` = 1). It writes
+``frozen_magnon_energies.txt`` (``qx qy qz E``, ``E`` relative to the first
+row), ``frozen_magnon_vectors.yaml``, and ``rsutil_mope_spiral.json`` with the
+hashes of its inputs, ``energy_scale = sin²θ/2`` and the ``mope`` fit command.
+``J`` follows ``E = -Σ_pairs J_ij e_i·e_j`` with each pair counted once, in the
+chosen energy unit.
+
 Band and DOS
 ------------
 

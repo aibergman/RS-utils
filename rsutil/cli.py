@@ -2980,6 +2980,10 @@ Examples:
 
     create_slc_parser(subparsers)
 
+    from .mope.cli import create_mope_parser
+
+    create_mope_parser(subparsers)
+
     from .impurity_cli import create_impurity_parser
 
     create_impurity_parser(subparsers)
