@@ -288,6 +288,7 @@ def load_damping_pairs(origins: Sequence[tuple[str, Path]], component: str = "tr
                 species_i=origin_species, species_j=species_j, origin_species=origin_species,
                 displacement=displacement, distance=distance, onsite=onsite,
                 alpha=float(values[column]),
+                extra={"tensor": np.asarray(values[2:11], dtype=float).reshape(3, 3)},
             )
             record = None
             if manifest:

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### New plots
+
+- `rsutil viz exchange` rewritten on a shared table loader, with DMI (`Dij_pairs.png`) and symmetry-weighted cumulative sums from the exchange manifest.
+- `rsutil viz exchange-map`: real-space 2D maps of Jij, Dij and |D/J| with symmetry-completed shells.
+- `rsutil viz exchange-q`: lattice Fourier transforms J(q), D(q) and alpha(q) along a high-symmetry path, with the mean-field T_c and a flag when J(q) peaks away from Gamma.
+- `rsutil viz exchange-compare`, `rsutil viz schematic`, `rsutil viz scf` and `rsutil viz campaign {status,overview,runtime,exchange}`.
+- `rsutil -J --include-onsite` adds the onsite pair to exchange jobs.
 ### New workflows
 
 - Finite-displacement spin-lattice coupling stage (`rsutil slc plan|prepare|advance|render-slurm|status|collect`, `rsutil.slc`), following Miranda et al., Phys. Rev. Materials 9, 024409 (2025). It needs the RS-LMTO-ASA impurity-mode displacement support (`slc_mode = 'seca' | 'eca'`, `ndisp`/`disp_*`, `npair_pos`, `jtens.out`, `cluster_map.out`). Two-layer symmetry reduction (sign-preserving crystal group for the global spin axes, magnetic space group for sites and displacements), central differences with an optional linearity audit, unfolding to the full 3×3×3 tensor, acoustic-sum-rule diagnostics, Moriya and `𝒟_q` checks, magnetoelastic constants `B'`, magnetic Grüneisen parameter, HDF5 and UppASD-style export. Design contract: `docs/SLC_DESIGN.md`.
