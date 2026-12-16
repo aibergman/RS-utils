@@ -542,7 +542,7 @@ nsp 2, recur block, strux_backend legacy`. Γ in mRy/Å.
 | sECA Γ^{xx,x} b1, hoh F | +0.511355 | +0.511355 | +0.511378 (unfolded +0.511378) |
 | sECA Γ^{xx,x} b2, hoh F | −0.511354 | −0.511354 | −0.511378 |
 | sECA Γ^{xx,x} b1 / b2, hoh T | +2.017201 / −2.020675 | — | +2.017265 / −2.020715 (unfolded 2.019075) |
-| ECA Γ^{xx,x} b1, hoh F | +0.689984 | +0.690039 (final Diff 5.8e-7) | displaced runs diverge (5e-3): refused; same decks from host potentials: +0.690060 / b2 −0.690061 |
+| ECA Γ^{xx,x} b1, hoh F | +0.689984 | +0.690039 (final Diff 5.8e-7) | Broyden β 0.1: displaced runs diverge (5e-3), refused; linear β 0.07, all runs `converged=T`: +0.689882 (unfolded +0.689882) / b2 −0.689882 |
 | ECA hoh T | +2.260730 | u=0 run diverges (NaN) | reference diverges (NaN): refused; linear β 0.05: stable |
 
 * sECA: the ~5e-5 relative offset comes from the reference run (newclubulk route with frozen
@@ -567,8 +567,17 @@ nsp 2, recur block, strux_backend legacy`. Γ in mRy/Å.
   ×4.6 per step), β 0.09 diverges slowly (×1.12) near the converged reference, β 0.07 is stable. ECA
   production therefore needs `embedded = {"mixtype": "linear", "mixing_beta": 0.07, "self_steps": ~300}`
   (bcc Fe) or a fix of the Broyden history in rslmtoasa; the residual gate keeps diverged runs out of the
-  tensor either way. The workflow ECA rerun with these settings (rslmtoasa `de174af`) is in progress;
-  its result will be added here.
+  tensor either way.
+* ECA hoh F through the workflow with these settings (rslmtoasa `de174af`, `mixtype linear`,
+  `mixing_beta 0.07`, `self_steps 300`): the reference converges in 91 steps and the four displaced
+  runs (warm-started from the reference output) in 280–281 steps, all with `converged=T` and a final
+  Diff of 4.8–4.9e-9, so no run needs `accept_not_converged`. Γ^{xx,x} b1 = +0.689882 and b2 = −0.689882
+  mRy/Å, J1 = 0.704450 mRy. That is 1.5e-4 relative to upstream (+0.689984), whose ±u runs stop at
+  Diff ≈ 6e-7 without converging; the host-start Broyden decks (+0.690060) stop at the same level.
+  Validation passes; `asr_relative` is 0.17 (warning), for the same reason as for sECA (displacement
+  cutoff 0.87 alat). The displaced runs were interrupted and restarted from their `_scf.nml` checkpoints
+  (copied to `_out.nml`); the residual continued from where it stopped (2.2e-7 → 2.0e-7).
+  ECA hoh T with linear mixing has not been run through the workflow.
 
 ## 9. Embedded runs shared with `rsutil.impurity`
 
