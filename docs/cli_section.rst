@@ -379,6 +379,8 @@ hashes of its inputs, ``energy_scale = sin²θ/2`` and the ``mope`` fit command.
 ``J`` follows ``E = -Σ_pairs J_ij e_i·e_j`` with each pair counted once, in the
 chosen energy unit.
 
+Runs with ``use_kspace = .true.`` in ``&self`` are read from ``frozen_magnon_kspace.dat`` instead (modes ``mft`` and ``scf`` only; ``output_file`` is not used). In ``mft`` the energies are ``Omega(q,theta)`` differences at fixed chemical potential; in ``scf`` they are ``E_tot`` differences and every q point must have converged. The metadata records ``route`` (``kspace`` or ``real-space``).
+
 Constraining fields with mope (``mope fields``)
 -----------------------------------------------
 

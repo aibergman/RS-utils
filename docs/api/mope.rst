@@ -21,6 +21,8 @@ once.  Energies are relative to the first row, which must be Γ.  ``ΔE`` is
 ``mft`` modes; ``collect`` checks it against the ``omega`` column of
 ``frozen_magnon.dat`` and the printed q points against the q file.
 
+Runs with ``use_kspace = .true.`` in ``&self`` are read from ``frozen_magnon_kspace.dat`` instead (modes ``mft`` and ``scf`` only; ``output_file`` is not used). In ``mft`` the energies are ``Omega(q,theta)`` differences at fixed chemical potential; in ``scf`` they are ``E_tot`` differences and every q point must have converged. The metadata records ``route`` (``kspace`` or ``real-space``).
+
 Constraining fields
 -------------------
 

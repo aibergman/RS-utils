@@ -117,6 +117,33 @@ def _read_dat(path: Path) -> tuple[int, np.ndarray]:
     return nrec, data
 
 
+def _read_kspace(path: Path, mode: str, theta_deg: float):
+    """Read ``frozen_magnon_kspace.dat``; return rows, E(q) - E(q1) [Ry], the difference omega refers to, the omega-implied difference and its tolerance."""
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    scf = "mode = scf" in lines[0]
+    if scf != (mode == "scf") or mode not in ("mft", "scf"):
+        raise ValueError(f"{path}: the file layout ({'scf' if scf else 'mft'}) does not match the deck mode {mode!r} (k-space supports 'mft' and 'scf')")
+    data = np.array([[float(v) for v in line.split()] for line in lines[2:] if line.strip()])
+    if scf:
+        theta = float(re.search(r"theta \[deg\] =\s*(\S+)", lines[0]).group(1))
+        bad = np.flatnonzero(data[:, 11] == 0) + 1
+        if len(bad):
+            raise ValueError(f"{path}: q points {bad.tolist()} (1-based) did not converge")
+        e_col, omega_col, ref, m = 6, 9, data[0, 6], data[0, 8]
+    else:
+        theta = data[:, 6]
+        m = float(re.search(r"M \[muB\] =\s*(\S+)", lines[0]).group(1))
+        if abs(data[0, 7] - data[0, 8]) > 1e-9:
+            raise ValueError(f"{path}: Omega(q1,theta) differs from Omega(q1,0) (spin-orbit?); omega and the energies use different references")
+        e_col, omega_col, ref = 7, 10, data[0, 8]
+    if np.abs(theta - theta_deg).max() > 1e-3:
+        raise ValueError(f"{path}: theta in the file differs from theta_ss = {theta_deg}")
+    expected = data[:, omega_col] * m * np.sin(np.radians(theta_deg)) ** 2 / 4.0
+    tol = 1e-11 * (np.abs(data[:, e_col]) + abs(ref)) + np.abs(expected) * (1e-8 + 1e-6 / abs(m)) + 1e-12
+    return data, data[:, e_col] - data[0, e_col], data[:, e_col] - ref, expected, tol
+
+
 def _shell_representatives(lattice: np.ndarray, shells: int) -> list[list[int]]:
     """One integer translation per distance shell of nonzero lattice translations."""
 
@@ -190,23 +217,29 @@ def collect_spiral(run_dir, output_dir, *, energy_unit="mRy", shells=3) -> dict:
     q_lines = [line.split() for line in q_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     q_in = np.array([[float(v) for v in row[:3]] for row in q_lines[1:]])
     q_red = q_in if str(fm.get("q_coordinates", "cartesian")).lower() == "direct" else q_in @ lattice.T
-    dat_path = run_dir / str(fm.get("output_file", "frozen_magnon.dat"))
-    nrec, data = _read_dat(dat_path)
+    kspace = bool(input_nml.get("self", {}).get("use_kspace", False))
+    if kspace:
+        dat_path = run_dir / "frozen_magnon_kspace.dat"
+        nrec, (data, delta, implied, expected, tol_omega) = 1, _read_kspace(dat_path, mode, theta_deg)
+    else:
+        dat_path = run_dir / str(fm.get("output_file", "frozen_magnon.dat"))
+        nrec, data = _read_dat(dat_path)
     if len(data) != len(q_red) or len(q_red) != int(q_lines[0][0]):
         raise ValueError(f"{dat_path} has {len(data)} rows but {q_path} lists {len(q_red)} q points")
     tol = 1e-5 * (1.0 + np.abs(lattice).max())
-    if np.abs(data[:, :3] @ lattice.T - q_red).max() > tol:
+    if np.abs((data[:, :3] if kspace else data[:, :3] @ lattice.T) - q_red).max() > tol:
         raise ValueError(f"q points printed in {dat_path} do not match {q_path} (wrong file or ordering)")
     if np.abs(q_red[0]).max() > 1e-12:
         raise ValueError("the first q point must be Gamma (the reference row)")
 
-    column = 3 if mode in _ETOT_MODES else 4
-    delta = data[:, column] - data[0, column]
-    expected = data[:, -1] * data[0, 5 : 5 + nrec].sum() * sin2 / 4.0
-    # ES16.8E3 rounds each printed value to 9 significant digits (relative 5e-9): two energies in delta, three factors in expected
-    tol = 5e-9 * (np.abs(data[:, column]) + abs(data[0, column])) + 5e-9 * 3 * np.abs(expected) + 1e-12
-    if np.any(np.abs(delta - expected) > tol):
-        raise ValueError(f"omega in {dat_path} is inconsistent with the {'etot' if column == 3 else 'eband'} differences (wrong mode?)")
+    if not kspace:
+        column = 3 if mode in _ETOT_MODES else 4
+        delta = implied = data[:, column] - data[0, column]
+        expected = data[:, -1] * data[0, 5 : 5 + nrec].sum() * sin2 / 4.0
+        # ES16.8E3 rounds each printed value to 9 significant digits (relative 5e-9): two energies in delta, three factors in expected
+        tol_omega = 5e-9 * (np.abs(data[:, column]) + abs(data[0, column])) + 5e-9 * 3 * np.abs(expected) + 1e-12
+    if np.any(np.abs(implied - expected) > tol_omega):
+        raise ValueError(f"omega in {dat_path} is inconsistent with the energy differences (wrong mode?)")
 
     output_dir.mkdir(parents=True)
     energies = delta * _UNIT_FACTORS[energy_unit]
@@ -226,6 +259,7 @@ def collect_spiral(run_dir, output_dir, *, energy_unit="mRy", shells=3) -> dict:
         "schema": "rsutil-mope-spiral-v1",
         "sources": {p.name: {"sha256": hash_file(p)} for p in sources},
         "mode": mode,
+        "route": "kspace" if kspace else "real-space",
         "theta_ss_deg": theta_deg,
         "nrec": nrec,
         "n_q": len(q_red),

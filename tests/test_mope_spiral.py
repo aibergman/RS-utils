@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from rsutil.cli import main
+from rsutil.core.hashing import hash_file
 from rsutil.mope.spiral import collect_spiral, prepare_spiral_deck, read_mope_qpoints, write_rs_qfile
 
 REAL_DECK = """&calculation
@@ -232,3 +233,82 @@ def test_collect_hexagonal_lattice_not_symmetric(tmp_path):
     text = (tmp_path / "out" / "frozen_magnon_vectors.yaml").read_text()
     vecs = [list(map(int, m.split(","))) for m in re.findall(r"r: \[([^\]]*)\]", text)]
     assert np.allclose(np.linalg.norm(np.array(vecs) @ hexa, axis=1), [1.0, 1.6, np.sqrt(3)])
+
+
+def make_kspace_run(path, theta_deg, mode="mft", file_mode=None, theta_file=None, unconverged=(), omega_scale=1.0):
+    """make_run's deck plus a frozen_magnon_kspace.dat in the Fortran layout (file_mode: layout written, default = mode)."""
+    run, de = make_run(path, theta_deg, mode=mode)
+    (run / "frozen_magnon.dat").unlink()
+    nml = (run / "input.nml").read_text().replace("&control", "&self\nuse_kspace = .true.\n/\n&control")
+    (run / "input.nml").write_text(nml)
+    sin2 = np.sin(np.radians(theta_deg)) ** 2
+    qcart = QRED @ np.linalg.inv(A).T
+    theta_f = theta_deg if theta_file is None else theta_file
+    omega = omega_scale * 4 * de / (M * sin2)
+    q6 = lambda i: "".join(f"{v:12.6f}" for v in QRED[i]) + "".join(f"{v:12.6f}" for v in qcart[i])
+    if (file_mode or mode) == "scf":
+        lines = [f"# mode = scf (unconstrained)  T [K] =  300.00  mesh =  32  32  32  theta [deg] ={theta_f:9.3f}  M(q1) [muB] ={M:10.6f}",
+                 "# q direct (3), q Cartesian 2pi/alat (3), E_tot [Ry], E_tot - E_tot(q1) [Ry], M [muB], omega [Ry], omega [meV], converged (1/0)"]
+        for i in range(len(de)):
+            lines.append(q6(i) + f"{-3.0 + de[i]:22.12E}{de[i]:18.8E}{M:12.6f}{omega[i]:18.8E}{omega[i] * RY_MEV:18.8E}{0 if i in unconverged else 1:3d}")
+    else:
+        lines = [f"# mu [Ry] = -6.94626734E-02  T [K] =  300.00  mesh =  32  32  32  M [muB] ={M:10.6f}",
+                 "# q direct (3), q Cartesian 2pi/alat (3), theta [deg], Omega(q,theta) [Ry], Omega(q,0) [Ry], N(q,theta), omega [Ry], omega [meV], N(q,0)"]
+        for i in range(len(de)):
+            lines.append(q6(i) + f"{theta_f:9.3f}{-1.4 + de[i]:20.12E}{-1.4:20.12E}{8.0:20.12E}{omega[i]:18.8E}{omega[i] * RY_MEV:18.8E}{8.0:20.12E}")
+    (run / "frozen_magnon_kspace.dat").write_text("\n".join(lines) + "\n")
+    return run, de
+
+
+RY_MEV = 13605.693122994
+
+
+@pytest.mark.parametrize("mode", ["mft", "scf"])
+def test_collect_kspace_matches_closed_form(tmp_path, mode):
+    # catches: reading the wrong energy column, or the real-space file/route on a use_kspace deck
+    run, de = make_kspace_run(tmp_path / "run", 30.0, mode=mode)
+    collect_spiral(run, tmp_path / "out")
+    rows = np.loadtxt(tmp_path / "out" / "frozen_magnon_energies.txt")
+    assert np.allclose(rows[:, :3], QRED, atol=1e-12, rtol=0)
+    assert np.allclose(rows[:, 3], 1000 * de, atol=2e-5, rtol=0)
+    meta = json.loads((tmp_path / "out" / "rsutil_mope_spiral.json").read_text())
+    assert meta["route"] == "kspace" and meta["nrec"] == 1 and meta["mode"] == mode
+    assert meta["sources"]["frozen_magnon_kspace.dat"]["sha256"] == hash_file(run / "frozen_magnon_kspace.dat")
+
+
+def test_collect_real_space_route_label(tmp_path):
+    # catches: a missing or wrong route label on the unchanged real-space route
+    run, _ = make_run(tmp_path / "run", 90.0)
+    collect_spiral(run, tmp_path / "out")
+    assert json.loads((tmp_path / "out" / "rsutil_mope_spiral.json").read_text())["route"] == "real-space"
+
+
+@pytest.mark.parametrize("mode", ["mft", "scf"])
+def test_collect_kspace_rejects_inconsistent_omega(tmp_path, mode):
+    # catches: omega that does not follow from the energy differences going unnoticed
+    run, _ = make_kspace_run(tmp_path / "run", 30.0, mode=mode, omega_scale=1.01)
+    with pytest.raises(ValueError, match="inconsistent"):
+        collect_spiral(run, tmp_path / "out")
+
+
+def test_collect_kspace_rejects_unconverged_row(tmp_path):
+    # catches: an unconverged scf q point being used as an energy
+    run, _ = make_kspace_run(tmp_path / "run", 30.0, mode="scf", unconverged=(3,))
+    with pytest.raises(ValueError, match=r"\[4\].*did not converge"):
+        collect_spiral(run, tmp_path / "out")
+
+
+@pytest.mark.parametrize("deck_mode,file_mode", [("mft", "scf"), ("scf", "mft")])
+def test_collect_kspace_rejects_layout_mismatch(tmp_path, deck_mode, file_mode):
+    # catches: reading an mft file as scf (or the reverse) when the deck mode disagrees
+    run, _ = make_kspace_run(tmp_path / "run", 30.0, mode=deck_mode, file_mode=file_mode)
+    with pytest.raises(ValueError, match="layout"):
+        collect_spiral(run, tmp_path / "out")
+
+
+@pytest.mark.parametrize("mode", ["mft", "scf"])
+def test_collect_kspace_rejects_theta_mismatch(tmp_path, mode):
+    # catches: a file written at a different cone angle than the deck's theta_ss
+    run, _ = make_kspace_run(tmp_path / "run", 30.0, mode=mode, theta_file=45.0)
+    with pytest.raises(ValueError, match="theta"):
+        collect_spiral(run, tmp_path / "out")
